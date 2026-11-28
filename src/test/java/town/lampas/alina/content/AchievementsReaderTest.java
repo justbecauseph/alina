@@ -1,6 +1,7 @@
 package town.lampas.alina.content;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static town.lampas.alina.content.ContentFixtures.achievements;
 
@@ -97,6 +98,21 @@ class AchievementsReaderTest {
         assertEquals(Optional.of(AdvancementType.CHALLENGE), slayer.tiers().get(2).frame());
         assertEquals(Optional.of(Duration.ofDays(7)), slayer.repeat());
         assertEquals(Reward.NONE, slayer.reward());
+    }
+
+    @Test
+    void anAchievementRewardWithItemsAndExperienceParses() {
+        String reward = "\"reward\": { \"items\": [ { \"id\": \"minecraft:diamond\", \"count\": 2 } ], \"experience\": 30 }";
+        AchievementsContent content = achievements("{ " + TAB + ", \"achievements\": { "
+                + achievement("alina:a", KILLS + ", " + reward) + " } }").orThrow();
+
+        Reward earned = content.achievements().get(id("alina:a")).reward();
+        assertEquals(Optional.empty(), earned.lootTable());
+        assertEquals(0, earned.reputation());
+        assertEquals(30, earned.experience());
+        assertEquals(1, earned.items().size());
+        assertEquals(2, earned.items().get(0).getCount());
+        assertFalse(earned.isEmpty());
     }
 
     private static final String TAB = "\"tabs\": { \"alina:t\": { \"title\": \"T\", \"icon\": { \"id\": \"minecraft:paper\" } },"

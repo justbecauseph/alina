@@ -35,7 +35,15 @@
       "type": "object",
       "properties": {
         "loot_table": { "$ref": "#/$defs/id", "description": "Rolled once with the settlement operation's seed. Must exist on the server." },
-        "reputation": { "type": "integer", "minimum": 0, "default": 0 }
+        "reputation": { "type": "integer", "minimum": 0, "default": 0 },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/stack" },
+          "minItems": 1,
+          "maxItems": 36,
+          "description": "Fixed item stacks, delivered after the rolled loot table. A count must not be above its item's stack size."
+        },
+        "experience": { "type": "integer", "minimum": 0, "default": 0, "description": "Experience points, not levels, given on delivery." }
       },
       "additionalProperties": false
     },

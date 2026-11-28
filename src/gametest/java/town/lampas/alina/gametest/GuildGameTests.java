@@ -77,6 +77,7 @@ public final class GuildGameTests {
     private static final Identifier BOARD = GuildContent.DEFAULT_BOARD;
     private static final Identifier COURIER = Alina.id("guild_test/courier");
     private static final Identifier HORN = Alina.id("guild_test/horn");
+    private static final Identifier PORTER = Alina.id("guild_test/porter");
     private static final Identifier OFF_ROTATION = Alina.id("guild_test/off_rotation");
     private static final Identifier FEAT_ITEMS = Alina.id("guild_test/feat_items");
     private static final Identifier GREETER = Alina.id("guild_test/greeter");
@@ -86,6 +87,8 @@ public final class GuildGameTests {
     private static final String BUNDLE = "bundle.json";
     private static final String BUNDLE_NEXT = "bundle_next.json";
     private static final String ROTATION = "rotation.json";
+    /** One repeatable, the porter, whose reward holds fixed items and experience and no loot table or reputation. */
+    private static final String REWARDED = "rewarded.json";
     /** Feats only: its rotation pool is empty, so the board it draws is empty and not stored. */
     private static final String FEATS = "feats.json";
     /** Four boards: hunters and town draw three of six repeatables each, quarry draws two of two, dock has no repeatable. */
@@ -117,6 +120,8 @@ public final class GuildGameTests {
     private static final Vec3 BETWEEN = new Vec3(501.5, 130.5, 501.5);
     /** Ticks a flush may take to reach storage after the event: the flush period, and a little for the storage thread. */
     private static final long FLUSH_SLACK = 2;
+    /** Ticks a test waits after a delivery, so settlement runs again before the test checks that nothing was given twice. */
+    private static final long AFTER_DELIVERY_TICKS = 40;
 
     // Load, view and board.
 
@@ -560,6 +565,52 @@ public final class GuildGameTests {
                 }
                 default -> helper.assertValueEqual(rig.service().view(player).orElseThrow().standing(COURIER),
                         Standing.ACTIVE, "standing after the second acceptance");
+            }
+        });
+    }
+
+    /**
+     * A reward of fixed items and experience, with no loot table and no reputation, is delivered by settlement: the stacks and
+     * the points arrive once, and the operation leaves the escrow.
+     */
+    @GameTest(maxTicks = 600)
+    public void aTurnInOfFixedItemsAndExperienceDeliversThemOnceAndLeavesNothingPending(GameTestHelper helper) {
+        GuildRig rig = GuildRig.create(helper, REWARDED);
+        ServerPlayer player = rig.joined();
+        player.getInventory().setItem(0, new ItemStack(Items.STICK));
+        int experience = player.totalExperience;
+        AtomicInteger phase = new AtomicInteger();
+        AtomicLong deliveredAt = new AtomicLong(-1);
+        helper.succeedWhen(() -> {
+            rig.tick();
+            helper.assertTrue(loaded(rig, player), "the record or today's board has not loaded");
+            switch (phase.get()) {
+                case 0 -> {
+                    helper.assertTrue(rig.service().accept(player, PORTER).isEmpty(), "the porter was refused");
+                    advance(helper, phase, 1);
+                }
+                case 1 -> {
+                    helper.assertTrue(rig.service().checkTurnIn(player, PORTER).isEmpty(),
+                            "not ready to turn in: " + reasonOf(rig.service().checkTurnIn(player, PORTER)));
+                    helper.assertTrue(rig.service().turnIn(player, PORTER).isEmpty(), "the turn-in was refused");
+                    advance(helper, phase, 2);
+                }
+                default -> {
+                    helper.assertTrue(rig.settlement().pendingFor(player).isEmpty(), "the reward is still in the escrow");
+                    helper.assertValueEqual(count(player, Items.DIAMOND), 2, "the diamonds, two");
+                    helper.assertValueEqual(count(player, Items.GOLDEN_APPLE), 1, "the golden apple, one");
+                    helper.assertValueEqual(count(player, Items.STICK), 0, "the stick the proof took");
+                    helper.assertValueEqual(player.totalExperience, experience + 30, "the experience, thirty points");
+                    // Settlement runs on later ticks too. Once delivered, nothing may be given again.
+                    if (deliveredAt.get() < 0) {
+                        deliveredAt.set(rig.ticks());
+                    }
+                    helper.assertTrue(rig.ticks() >= deliveredAt.get() + AFTER_DELIVERY_TICKS,
+                            "waiting for settlement to have run after the delivery");
+                    helper.assertValueEqual(count(player, Items.DIAMOND), 2, "the diamonds after more ticks");
+                    helper.assertValueEqual(count(player, Items.GOLDEN_APPLE), 1, "the golden apple after more ticks");
+                    helper.assertValueEqual(player.totalExperience, experience + 30, "the experience after more ticks");
+                }
             }
         });
     }

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "dialogues": {
+    "alina:guild_test/board": { "start": "hello", "nodes": { "hello": { "text": "The board." } } }
+  },
+  "extensions": {
+    "alina:guild": {
+      "settings": {
+        "board_size": 1,
+        "active_cap": 2,
+        "reset": { "time": "04:00", "zone": "Asia/Manila" },
+        "default_cooldown": "PT20H",
+        "salt": "test",
+        "board_graph": "alina:guild_test/board",
+        "board_reach": 6
+      },
+      "commissions": {
+        "alina:guild_test/porter": {
+          "category": "C", "kind": "repeatable", "name": "Porter", "hint": "Bring a stick.",
+          "proof": { "type": "item", "all_of": [ { "item": { "items": "minecraft:stick" } } ] },
+          "reward": {
+            "items": [ { "id": "minecraft:diamond", "count": 2 }, { "id": "minecraft:golden_apple" } ],
+            "experience": 30
+          }
+        }
+      }
+    }
+  }
+}

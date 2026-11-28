@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "extensions": {
+    "alina:achievements": {
+      "tabs": {
+        "alina:test": { "title": "Test", "icon": { "id": "minecraft:paper" } }
+      },
+      "achievements": {
+        "alina:test/stocked": {
+          "tab": "alina:test", "title": "Stocked", "description": "Be met with items.", "icon": { "id": "minecraft:paper" },
+          "criteria": { "met": { "trigger": "alina:manual", "conditions": { "key": "stocked" } } },
+          "reward": { "items": [ { "id": "minecraft:diamond", "count": 2 }, { "id": "minecraft:golden_apple" } ] }
+        },
+        "alina:test/tipped": {
+          "tab": "alina:test", "title": "Tipped", "description": "Be met with experience.", "icon": { "id": "minecraft:paper" },
+          "criteria": { "met": { "trigger": "alina:manual", "conditions": { "key": "tipped" } } },
+          "reward": { "experience": 30 }
+        }
+      }
+    }
+  }
+}

@@ -103,8 +103,9 @@ point neither loses the proof nor pays the reward twice.
    save failures, so the read-back is the proof that the escrow is on disk.
 2. `tick` calls `AlinaStorage.applyOperation` for the first due operation, off the server thread. Storage applies
    each operation id once and answers `fresh` false for a repeat.
-3. The completion puts the stacks into the main inventory and saves the escrow with the storage result. A failed save
-   restores the slots and the previous escrow.
+3. The completion puts the stacks into the main inventory (the rolled stacks, then the request's `grant`: a reward's
+   fixed `items` or a trade's goods), gives the request's experience, and saves the escrow with the storage result. A
+   failed save restores the slots, the experience and the previous escrow.
 4. When the reward is fully delivered, the operation leaves the escrow, `markOperation` marks it settled, and the
    settled listeners run.
 

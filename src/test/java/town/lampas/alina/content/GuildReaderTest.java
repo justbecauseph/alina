@@ -1,6 +1,7 @@
 package town.lampas.alina.content;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,6 +10,7 @@ import static town.lampas.alina.content.ContentFixtures.guild;
 import java.time.Duration;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -17,6 +19,8 @@ import net.minecraft.advancements.triggers.SimpleCriterionTrigger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -641,6 +645,140 @@ class GuildReaderTest {
     void aSettingsReachOutsideTheRangeIsAProblemAndNotAnError() {
         assertEquals(List.of("extension alina:guild, settings: board_reach must be above 0 and at most 64"),
                 guild("{ \"settings\": { \"board_graph\": \"alina:guild/board\", \"board_reach\": 100 } }").problems());
+    }
+
+    /** A commission of the test with the given reward object. */
+    private static String withReward(String reward) {
+        return commission("\"reward\": " + reward + ",", ITEM_PROOF);
+    }
+
+    /** The reward of commission alina:c, which must parse with no problems. */
+    private static Reward rewardOf(String reward) {
+        return guild("{ \"settings\": { \"board_graph\": \"alina:guild/board\" }, \"commissions\": " + withReward(reward) + " }")
+                .orThrow().commissions().get(id("alina:c")).reward();
+    }
+
+    @Test
+    void aRewardWithItemsAndExperienceParses() {
+        Reward reward = rewardOf("{ \"items\": [ { \"id\": \"minecraft:diamond\", \"count\": 2 },"
+                + " { \"id\": \"minecraft:golden_apple\" } ], \"experience\": 30 }");
+
+        assertEquals(Optional.empty(), reward.lootTable());
+        assertEquals(0, reward.reputation());
+        assertEquals(30, reward.experience());
+        assertFalse(reward.isEmpty());
+        List<ItemStack> stacks = reward.items();
+        assertEquals(2, stacks.size());
+        assertEquals(Items.DIAMOND, stacks.get(0).getItem());
+        assertEquals(2, stacks.get(0).getCount());
+        assertEquals(Items.GOLDEN_APPLE, stacks.get(1).getItem());
+        assertEquals(1, stacks.get(1).getCount());
+    }
+
+    @Test
+    void aRewardOfItemsAloneOrExperienceAloneIsNotEmpty() {
+        assertFalse(rewardOf("{ \"items\": [ { \"id\": \"minecraft:diamond\" } ] }").isEmpty());
+        assertFalse(rewardOf("{ \"experience\": 5 }").isEmpty());
+        assertTrue(Reward.NONE.isEmpty());
+    }
+
+    @Test
+    void theItemsOfARewardAreCopies() {
+        Reward reward = rewardOf("{ \"items\": [ { \"id\": \"minecraft:diamond\", \"count\": 2 } ] }");
+        reward.items().get(0).setCount(9);
+        assertEquals(2, reward.items().get(0).getCount());
+    }
+
+    @Test
+    void anEmptyItemsListIsAProblem() {
+        assertEquals(List.of("extension alina:guild, commission alina:c, reward: items must not be empty"),
+                problems(withReward("{ \"items\": [] }")));
+    }
+
+    @Test
+    void thirtySixItemsAreAcceptedAndThirtySevenAreNot() {
+        String entry = "{ \"id\": \"minecraft:diamond\" }";
+        assertEquals(36, rewardOf("{ \"items\": [" + String.join(", ", Collections.nCopies(36, entry)) + "] }")
+                .items().size());
+        assertEquals(List.of("extension alina:guild, commission alina:c, reward: items must have at most 36 entries, which "
+                + "fit one main inventory"), problems(withReward("{ \"items\": ["
+                + String.join(", ", Collections.nCopies(37, entry)) + "] }")));
+    }
+
+    @Test
+    void anItemAboveItsStackSizeIsAProblem() {
+        assertEquals(List.of("extension alina:guild, commission alina:c, reward, items entry 1: count 17 is above its stack "
+                + "size, 16"), problems(withReward("{ \"items\": [ { \"id\": \"minecraft:ender_pearl\", \"count\": 17 } ] }")));
+    }
+
+    @Test
+    void anUnknownItemIdIsAProblem() {
+        List<String> problems = problems(withReward("{ \"items\": [ { \"id\": \"minecraft:not_an_item\" } ] }"));
+        assertEquals(1, problems.size(), () -> String.join("\n", problems));
+        assertTrue(problems.get(0).startsWith("extension alina:guild, commission alina:c, reward, items entry 1: "),
+                problems.get(0));
+    }
+
+    @Test
+    void itemsThatAreNotAnArrayAreAProblem() {
+        assertEquals(List.of("extension alina:guild, commission alina:c, reward: items must be an array"),
+                problems(withReward("{ \"items\": { \"id\": \"minecraft:diamond\" } }")));
+    }
+
+    @Test
+    void anItemVanillaWouldNotAllowIsAProblem() {
+        List<String> problems = problems(withReward("{ \"items\": [ { \"id\": \"minecraft:diamond_sword\","
+                + " \"components\": { \"minecraft:max_stack_size\": 64 } } ] }"));
+        assertEquals(1, problems.size(), () -> String.join("\n", problems));
+        assertTrue(problems.get(0).startsWith("extension alina:guild, commission alina:c, reward, items entry 1: ")
+                && problems.get(0).contains("damageable"), problems.get(0));
+    }
+
+    @Test
+    void itemsOverTheJsonBoundAreAProblem() {
+        String name = "n".repeat(GuildReader.MAX_REWARD_ITEMS_JSON);
+        List<String> problems = problems(withReward("{ \"items\": [ { \"id\": \"minecraft:diamond\","
+                + " \"components\": { \"minecraft:custom_name\": \"" + name + "\" } } ] }"));
+        assertEquals(1, problems.size(), () -> String.join("\n", problems));
+        assertTrue(problems.get(0).startsWith("extension alina:guild, commission alina:c, reward: items is ")
+                && problems.get(0).endsWith("above the 16000 a reward may hold, so settlement could not save it"),
+                problems.get(0));
+    }
+
+    @Test
+    void rewardsWithTheSameStacksAreEqual() {
+        String reward = "{ \"items\": [ { \"id\": \"minecraft:diamond\", \"count\": 2 } ], \"experience\": 30 }";
+        Reward first = rewardOf(reward);
+        Reward second = rewardOf(reward);
+        assertEquals(first, second);
+        assertEquals(first.hashCode(), second.hashCode());
+        assertNotEquals(first, rewardOf("{ \"items\": [ { \"id\": \"minecraft:diamond\", \"count\": 3 } ],"
+                + " \"experience\": 30 }"));
+    }
+
+    @Test
+    void aNegativeExperienceIsAProblem() {
+        assertEquals(List.of("extension alina:guild, commission alina:c, reward: experience must be at least 0"),
+                problems(withReward("{ \"experience\": -1 }")));
+    }
+
+    @Test
+    void aMisspeltRewardKeyIsAProblem() {
+        assertEquals(List.of("extension alina:guild, commission alina:c, reward: unknown key 'item'"),
+                problems(withReward("{ \"item\": [ { \"id\": \"minecraft:diamond\" } ] }")));
+    }
+
+    @Test
+    void everyRewardProblemIsReportedInOnePass() {
+        List<String> problems = problems(withReward("{ \"items\": [ { \"id\": \"minecraft:not_an_item\" },"
+                + " { \"id\": \"minecraft:ender_pearl\", \"count\": 17 } ], \"experience\": -1 }"));
+        assertEquals(3, problems.size(), () -> String.join("\n", problems));
+        assertTrue(problems.contains("extension alina:guild, commission alina:c, reward: experience must be at least 0"),
+                () -> String.join("\n", problems));
+        assertTrue(problems.contains("extension alina:guild, commission alina:c, reward, items entry 2: count 17 is above its "
+                + "stack size, 16"), () -> String.join("\n", problems));
+        assertTrue(problems.stream().anyMatch(problem -> problem.startsWith(
+                "extension alina:guild, commission alina:c, reward, items entry 1: ")), () -> String.join("\n", problems));
     }
 
     @Test

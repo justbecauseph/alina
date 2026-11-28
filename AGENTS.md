@@ -125,7 +125,8 @@ Three sections under the Haruhi bundle's `extensions` object. The format, with e
 `GuildReaderTest.EXAMPLE`, `AchievementsReaderTest.EXAMPLE` and `TradeReaderTest.EXAMPLE` hold the examples the tests check.
 
 - `alina:guild`: `settings` (required; `board_graph` required and must be a graph in the bundle), `commissions`,
-  `volumes`. Proof types `item` (`all_of` or `any_of` entries of an item predicate without `count`, Alina item checks
+  `volumes`. A commission's `reward` takes `loot_table`, `reputation`, `items` (1 to 36 fixed stacks, each count within its
+  stack size) and `experience` (points). Proof types `item` (`all_of` or `any_of` entries of an item predicate without `count`, Alina item checks
   `alina:bees`, `alina:stew_effect`, `alina:instrument_tag`, `count`, `consume`), `criterion` (`trigger`, vanilla
   `conditions`, `count`) and `descent` (`start` and `finish` volumes).
 - `alina:achievements`: `tabs` and `achievements`. Tab `background` is a texture id without `textures/` and `.png`, as

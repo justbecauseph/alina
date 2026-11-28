@@ -30,6 +30,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.item.Instrument;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import town.lampas.haruhi.content.api.ExtensionContext;
 
@@ -42,7 +43,14 @@ final class GuildReader {
     static final Set<String> BOARD_KEYS = Set.of("name", "graph", "size", "reach", "categories", "commissions");
     static final Set<String> COMMISSION_KEYS = Set.of(
             "category", "kind", "name", "hint", "proof", "cooldown", "weight", "in_rotation", "reward");
-    static final Set<String> REWARD_KEYS = Set.of("loot_table", "reputation");
+    static final Set<String> REWARD_KEYS = Set.of("loot_table", "reputation", "items", "experience");
+    /** The most fixed stacks a reward holds: one main inventory, so a reward's fixed stacks fit an empty inventory. */
+    static final int MAX_REWARD_ITEMS = 36;
+    /**
+     * The most characters the JSON of a reward's {@code items} may take. Settlement refuses an escrow over 60000
+     * modified-UTF-8 bytes, where a character takes at most three, so a reward under this bound can always begin on its own.
+     */
+    static final int MAX_REWARD_ITEMS_JSON = 16000;
     static final Set<String> VOLUME_KEYS = Set.of("dimension", "from", "to");
     static final Set<String> ITEM_PROOF_KEYS = Set.of("type", "all_of", "any_of");
     static final Set<String> ITEM_ENTRY_KEYS = Set.of("item", "checks", "count", "consume");
@@ -512,7 +520,11 @@ final class GuildReader {
         });
     }
 
-    /** A reward object: {@code loot_table} (must exist on the running server) and {@code reputation}. */
+    /**
+     * A reward object: {@code loot_table} (must exist on the running server), {@code items} (fixed stacks, delivered after the
+     * rolled loot table), {@code experience} (points, 0 or more) and {@code reputation}. Every problem is reported in one pass.
+     * The reward is empty when any key that is present failed.
+     */
     static Optional<Reward> readReward(JsonElement value, String where, ExtensionContext context) {
         Optional<Section> parsed = Section.of(value, where, context);
         if (parsed.isEmpty()) {
@@ -522,14 +534,87 @@ final class GuildReader {
         reward.allowOnly(REWARD_KEYS);
         Optional<Identifier> lootTable = reward.optional("loot_table", Json::identifier);
         Optional<Integer> reputation = reward.optional("reputation", Json.integerAtLeast(0));
-        if (lootTable.isPresent() && !ServerLookups.lootTableExists(lootTable.get())) {
+        Optional<Integer> experience = reward.optional("experience", Json.integerAtLeast(0));
+        Optional<List<ItemStack>> items = reward.has("items")
+                ? readRewardItems(reward, where, context)
+                : Optional.of(List.of());
+        boolean lootTableMissing = lootTable.isPresent() && !ServerLookups.lootTableExists(lootTable.get());
+        if (lootTableMissing) {
             reward.add("loot_table " + lootTable.get() + " does not exist on this server");
+        }
+        if ((reward.has("loot_table") && lootTable.isEmpty()) || (reward.has("reputation") && reputation.isEmpty())
+                || (reward.has("experience") && experience.isEmpty()) || (reward.has("items") && items.isEmpty())
+                || lootTableMissing) {
             return Optional.empty();
         }
-        if ((reward.has("loot_table") && lootTable.isEmpty()) || (reward.has("reputation") && reputation.isEmpty())) {
+        return Optional.of(new Reward(lootTable, reputation.orElse(0), items.get(), experience.orElse(0)));
+    }
+
+    /**
+     * {@code items}: a non-empty array of at most {@link #MAX_REWARD_ITEMS} stacks. Every entry is read, so each entry's problem
+     * is reported. Empty when any problem was found.
+     */
+    private static Optional<List<ItemStack>> readRewardItems(Section reward, String where, ExtensionContext context) {
+        Optional<JsonArray> entries = reward.optional("items", Json::array);
+        if (entries.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(new Reward(lootTable, reputation.orElse(0)));
+        if (entries.get().isEmpty()) {
+            reward.add("items must not be empty");
+            return Optional.empty();
+        }
+        boolean valid = true;
+        if (entries.get().size() > MAX_REWARD_ITEMS) {
+            reward.add("items must have at most " + MAX_REWARD_ITEMS + " entries, which fit one main inventory");
+            valid = false;
+        }
+        int length = entries.get().toString().length();
+        if (length > MAX_REWARD_ITEMS_JSON) {
+            reward.add("items is " + length + " characters of JSON, above the " + MAX_REWARD_ITEMS_JSON
+                    + " a reward may hold, so settlement could not save it");
+            valid = false;
+        }
+        List<ItemStack> stacks = new ArrayList<>();
+        for (int i = 0; i < entries.get().size(); i++) {
+            Optional<ItemStack> stack = readRewardStack(entries.get().get(i), where + ", items entry " + (i + 1), context);
+            stack.ifPresent(stacks::add);
+            valid &= stack.isPresent();
+        }
+        return valid ? Optional.of(List.copyOf(stacks)) : Optional.empty();
+    }
+
+    /**
+     * One entry of {@code items}: an item stack parsed as a shop offer's item is, with the codec's problems, but without the
+     * currency and container checks, since a reward may give either. One entry is one stack, so a count above the item's
+     * stack size is refused, which keeps {@link #MAX_REWARD_ITEMS} a bound on the slots the fixed stacks take. The stack
+     * must also pass vanilla's {@link ItemStack#validateStrict}, which the codec does not run: a reward may be a filled
+     * container, and its contents must be stacks vanilla allows.
+     */
+    private static Optional<ItemStack> readRewardStack(JsonElement value, String where, ExtensionContext context) {
+        DataResult<ItemStack> result;
+        try {
+            result = Json.strict(ItemStack.CODEC, context.ops()).apply(value);
+        } catch (RuntimeException e) {
+            context.problem(where, "could not be parsed: " + e.getMessage());
+            return Optional.empty();
+        }
+        Optional<ItemStack> stack = result.result();
+        if (stack.isEmpty()) {
+            context.problem(where, result.error().map(error -> error.message()).orElse("is invalid"));
+            return Optional.empty();
+        }
+        int count = stack.get().getCount();
+        int stackSize = stack.get().getMaxStackSize();
+        if (count > stackSize) {
+            context.problem(where, "count " + count + " is above its stack size, " + stackSize);
+            return Optional.empty();
+        }
+        Optional<String> invalid = ItemStack.validateStrict(stack.get()).error().map(error -> error.message());
+        if (invalid.isPresent()) {
+            context.problem(where, invalid.get());
+            return Optional.empty();
+        }
+        return stack;
     }
 
     private static Optional<Proof> readProof(

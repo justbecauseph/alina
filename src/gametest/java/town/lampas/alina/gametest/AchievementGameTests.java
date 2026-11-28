@@ -98,7 +98,11 @@ public final class AchievementGameTests {
     private static final Identifier CHAIN = Alina.id("test/chain");
     private static final Identifier PLAIN = Alina.id("test/plain");
     private static final Identifier PAIR = Alina.id("test/pair");
+    private static final Identifier STOCKED = Alina.id("test/stocked");
+    private static final Identifier TIPPED = Alina.id("test/tipped");
     private static final String BUNDLE = "bundle.json";
+    /** Two achievements with no tiers: stocked pays fixed items only, tipped pays experience only. */
+    private static final String FIXED_REWARDS = "fixed_rewards.json";
     private static final String BUNDLE_NEXT = "bundle_next.json";
     private static final String BUNDLE_REPEAT = "bundle_repeat.json";
     /** The daily achievement with count 10, then the same with count 5, and quiet_note with a repeat and count 2. */
@@ -160,6 +164,71 @@ public final class AchievementGameTests {
                             1, "the earn count written to storage");
                     helper.assertValueEqual(storedCount(rig, player, QUIET_NOTE, "note"), 1, "the count written to storage");
                     helper.assertTrue(operations(rig).isEmpty(), "a no-reward earn went through settlement");
+                }
+            }
+        });
+    }
+
+    /** An earn whose reward is fixed items alone goes through settlement, so its stacks arrive, once. */
+    @GameTest(maxTicks = 600)
+    public void anEarnWithOnlyFixedItemsGoesThroughSettlementAndDeliversThemOnce(GameTestHelper helper) {
+        AchievementRig rig = AchievementRig.create(helper, FIXED_REWARDS);
+        ServerPlayer player = rig.joined();
+        AtomicInteger step = new AtomicInteger();
+        AtomicLong deliveredAt = new AtomicLong(-1);
+        helper.succeedWhen(() -> {
+            rig.tick();
+            helper.assertTrue(loaded(rig, player), "the record has not loaded");
+            switch (step.get()) {
+                case 0 -> {
+                    AlinaTriggers.MANUAL.trigger(player, "stocked");
+                    advance(helper, step, 1);
+                }
+                default -> {
+                    helper.assertValueEqual(earnedTiers(rig, player, STOCKED), 1, "stocked in the record");
+                    helper.assertTrue(rig.settlement().pendingFor(player).isEmpty(), "the reward is still in the escrow");
+                    helper.assertValueEqual(count(player, Items.DIAMOND), 2, "the diamonds, two");
+                    helper.assertValueEqual(count(player, Items.GOLDEN_APPLE), 1, "the golden apple, one");
+                    // Settlement runs on later ticks too. Once delivered, nothing may be given again.
+                    if (deliveredAt.get() < 0) {
+                        deliveredAt.set(rig.ticks());
+                    }
+                    helper.assertTrue(rig.ticks() >= deliveredAt.get() + SETTLE_TICKS,
+                            "waiting for settlement to have run after the delivery");
+                    helper.assertValueEqual(count(player, Items.DIAMOND), 2, "the diamonds after more ticks");
+                    helper.assertValueEqual(count(player, Items.GOLDEN_APPLE), 1, "the golden apple after more ticks");
+                }
+            }
+        });
+    }
+
+    /** An earn whose reward is experience alone goes through settlement, so its points are given, once. */
+    @GameTest(maxTicks = 600)
+    public void anEarnWithOnlyExperienceGoesThroughSettlementAndGivesItsPointsOnce(GameTestHelper helper) {
+        AchievementRig rig = AchievementRig.create(helper, FIXED_REWARDS);
+        ServerPlayer player = rig.joined();
+        int experience = player.totalExperience;
+        AtomicInteger step = new AtomicInteger();
+        AtomicLong deliveredAt = new AtomicLong(-1);
+        helper.succeedWhen(() -> {
+            rig.tick();
+            helper.assertTrue(loaded(rig, player), "the record has not loaded");
+            switch (step.get()) {
+                case 0 -> {
+                    AlinaTriggers.MANUAL.trigger(player, "tipped");
+                    advance(helper, step, 1);
+                }
+                default -> {
+                    helper.assertValueEqual(earnedTiers(rig, player, TIPPED), 1, "tipped in the record");
+                    helper.assertTrue(rig.settlement().pendingFor(player).isEmpty(), "the reward is still in the escrow");
+                    helper.assertValueEqual(player.totalExperience, experience + 30, "the experience, thirty points");
+                    // Settlement runs on later ticks too. Once delivered, nothing may be given again.
+                    if (deliveredAt.get() < 0) {
+                        deliveredAt.set(rig.ticks());
+                    }
+                    helper.assertTrue(rig.ticks() >= deliveredAt.get() + SETTLE_TICKS,
+                            "waiting for settlement to have run after the delivery");
+                    helper.assertValueEqual(player.totalExperience, experience + 30, "the experience after more ticks");
                 }
             }
         });

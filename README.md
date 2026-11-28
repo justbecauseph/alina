@@ -6,7 +6,7 @@ extension sections of Haruhi's content bundle, and players reach the Guild throu
 NPC or a Notice Board block.
 
 Players accept commissions from a daily board, prove them with items in their inventory, a vanilla criterion event or
-a dive between two world volumes, and turn them in for loot-table rewards and reputation. A turn-in is saved in the
+a dive between two world volumes, and turn them in for rewards (a loot table, fixed items, experience) and reputation. A turn-in is saved in the
 player's data before storage records it, so a crash between the two never loses the proof or pays the reward twice.
 Achievements are written in the same bundle and appear in the vanilla advancement screen in their own tabs, with
 progress counters, tiers, repeats and rewards.

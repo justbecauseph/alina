@@ -281,7 +281,8 @@ A turn-in or an achievement reward is an operation with its own id. Alina:
    the player, then reads `playerdata/<uuid>.dat` back to confirm the escrow is on disk;
 3. asks storage to apply the operation: the reputation change, the commission's cooldown or completion, or the
    achievement's tier. Storage keys the operation by its id, so a call made again after a crash applies nothing twice;
-4. puts the reward into the main inventory, matching stacks first, then empty slots, and saves again;
+4. puts the reward into the main inventory (the loot table's stacks, then the reward's fixed `items`), matching stacks
+   first, then empty slots, gives the reward's `experience` points, and saves again;
 5. removes the operation from the escrow when everything is delivered.
 
 A failed save keeps the operation in the escrow and retries it; the proof is never refunded. A reward that does not fit

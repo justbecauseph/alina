@@ -245,6 +245,16 @@ class AlinaSchemaTest {
     /** Changes to the examples that the format refuses. */
     static Stream<Arguments> refusedShapes() {
         return Stream.of(
+                Arguments.of("an empty items list in a reward", (Consumer<JsonObject>) b ->
+                        commission(b, "alina:guild/b3_screaming_horn").getAsJsonObject("reward").add("items", new JsonArray())),
+                Arguments.of("a negative experience in a reward", (Consumer<JsonObject>) b ->
+                        commission(b, "alina:guild/b3_screaming_horn").getAsJsonObject("reward").addProperty("experience", -1)),
+                Arguments.of("an unknown key inside a reward item", (Consumer<JsonObject>) b ->
+                        commission(b, "alina:guild/b3_screaming_horn").getAsJsonObject("reward").add("items",
+                                JsonParser.parseString("[ { \"id\": \"minecraft:diamond\", \"amount\": 2 } ]"))),
+                Arguments.of("a reward item count of 1, the default", (Consumer<JsonObject>) b ->
+                        commission(b, "alina:guild/b3_screaming_horn").getAsJsonObject("reward").add("items",
+                                JsonParser.parseString("[ { \"id\": \"minecraft:diamond\", \"count\": 1 } ]"))),
                 Arguments.of("a feat with a cooldown", (Consumer<JsonObject>) b ->
                         commission(b, "alina:guild/e1_longshot").addProperty("cooldown", "PT1H")),
                 Arguments.of("an unknown commission key", (Consumer<JsonObject>) b ->
@@ -291,6 +301,12 @@ class AlinaSchemaTest {
     /** Changes to the examples that the format allows. */
     static Stream<Arguments> allowedShapes() {
         return Stream.of(
+                Arguments.of("a commission reward with items and experience", (Consumer<JsonObject>) b -> {
+                    JsonObject reward = commission(b, "alina:guild/b3_screaming_horn").getAsJsonObject("reward");
+                    reward.add("items", JsonParser.parseString(
+                            "[ { \"id\": \"minecraft:diamond\", \"count\": 2 }, { \"id\": \"minecraft:golden_apple\" } ]"));
+                    reward.addProperty("experience", 30);
+                }),
                 Arguments.of("an icon written as an item id", (Consumer<JsonObject>) b ->
                         achievement(b, "alina:guild/zombie_slayer").addProperty("icon", "minecraft:zombie_head")),
                 Arguments.of("an icon with a count of 2", (Consumer<JsonObject>) b ->

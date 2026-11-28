@@ -100,8 +100,8 @@ import town.lampas.haruhi.api.HaruhiServices;
  * whose count its criterion reaches, in order. Met-but-not-earned is also found when a record loads (counts written
  * before a crash that lost the earn) and earned then. Each earn:
  * <ul>
- *   <li>with a reward (the tier's reward, else the achievement's; a loot table or reputation), goes through
- *       {@link SettlementService#begin} as an {@code ACHIEVEMENT_REWARD} with no removal and the effect
+ *   <li>with a reward (the tier's reward, else the achievement's; a loot table, fixed items, experience or reputation),
+ *       goes through {@link SettlementService#begin} as an {@code ACHIEVEMENT_REWARD} with no removal and the effect
  *       {@code AchievementEarned(id, storage tier, availableAt)}, the storage tier being 1 for an achievement without
  *       tiers. A refused begin is tried again every {@link #RETRY_TICKS} while the player is online;</li>
  *   <li>without a reward, is written through with {@code writeAchievement}, retried the same way on failure;</li>
@@ -734,7 +734,9 @@ public final class AchievementService {
                 new OperationEffect.AchievementEarned(job.achievement, job.storageTier, job.availableAt),
                 player -> List.of(),
                 Optional.empty(),
-                Optional.empty());
+                Optional.empty(),
+                reward.items(),
+                reward.experience());
         Optional<UUID> operation;
         try {
             operation = settlement.begin(entity, request);

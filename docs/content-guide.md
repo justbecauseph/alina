@@ -134,7 +134,7 @@ A player can accept a repeatable only from its own board's draw of the day. The 
 | `cooldown` | `settings.default_cooldown` | Repeatables only: a duration counted from the turn-in, or `"board_reset"` for the next board reset. Not allowed on a feat. |
 | `weight` | `1` | The commission's weight in the daily draw. At least 1. |
 | `in_rotation` | `true` | `false` keeps a repeatable out of the draw from the next board day, so players cannot accept it. A draw already stored for today keeps it. |
-| `reward` | none | `loot_table` (an id that must exist on the server) and `reputation` (a whole number, 0 or more, default 0). |
+| `reward` | none | `loot_table` (an id that must exist on the server), `reputation` (a whole number, 0 or more, default 0), `items` (1 to 36 item stacks, each written as a shop offer's `item` and delivered after the loot table's stacks; a count above the item's stack size is refused, and so is an `items` array over 16000 characters of JSON, which settlement could not save) and `experience` (whole experience points, not levels, 0 or more, default 0). |
 
 A commission's standing for a player is one of:
 
@@ -385,7 +385,7 @@ sends them in vanilla's advancement packets, so they never mix with data-pack ad
 | `requirements` | every criterion | Vanilla's AND of ORs over criterion names: `[["a", "b"], ["c"]]` is (a or b) and c. Every criterion must appear. |
 | `tiers` | none | Rising count thresholds on the one criterion. See below. |
 | `repeat` | none | `{ "cooldown": "<duration>" }` makes it repeatable. |
-| `reward` | none | `loot_table` and `reputation`, as for a commission. Paid through the same settlement as a turn-in. |
+| `reward` | none | `loot_table`, `reputation`, `items` and `experience`, as for a commission. Paid through the same settlement as a turn-in. |
 
 The screen shows a criterion's count as vanilla's `x/y`: one segment per event, up to 1000, or one segment per
 requirements group when there are several groups.
@@ -720,7 +720,7 @@ A small Guild with one implicit board, an NPC who runs it, three commissions and
             { "item": { "items": "minecraft:salmon" }, "count": 3 }
           ] },
           "cooldown": "board_reset",
-          "reward": { "reputation": 1 }
+          "reward": { "reputation": 1, "items": [ { "id": "minecraft:cooked_cod", "count": 2 } ], "experience": 5 }
         },
         "example:zombie_cure": {
           "category": "B",

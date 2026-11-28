@@ -536,7 +536,9 @@ public final class GuildService {
                 effect(turned, content.settings(), now),
                 removal(turned.proof()),
                 Optional.of(turned.category()),
-                Optional.of(kindName(turned)));
+                Optional.of(kindName(turned)),
+                turned.reward().items(),
+                turned.reward().experience());
         Optional<UUID> operation;
         try {
             operation = settlement.begin(player, request);
