@@ -46,7 +46,7 @@ From `src/main/resources/fabric.mod.json` and `gradle.properties`:
 | Java | 25 or newer | server and client |
 | Fabric Loader | 0.19.3 or newer; the build uses 0.20.1 | server and client |
 | Fabric API | any version; the build uses 0.161.0+26.2 | server and client |
-| Haruhi | 0.6.0 or newer | server and client |
+| Haruhi | 0.7.0 or newer | server and client |
 
 Alina also names Farmer's Delight, Gateways to Eternity, Placebo, Architectury and Apothic Attributes under
 `suggests`. None of them is required. The Lampas bundle's D3 commission names Farmer's Delight's dishes and F3 names a
