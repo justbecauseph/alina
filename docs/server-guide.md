@@ -200,6 +200,9 @@ the reach.
 
 ## Commands
 
+`/commissions` needs no permission. A player runs it to list their own active and settling commissions, each with its
+hint and progress (see "What the player is told" in the [content guide](content-guide.md)).
+
 Every `/alina` command needs permission level 2 (gamemaster). `<player>` must be online. Until the player's Guild or
 achievement record has loaded, the commands that read or change it answer with a "still loading" message, except
 `/alina guild reputation`, which writes storage at once and reloads the record.

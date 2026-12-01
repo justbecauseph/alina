@@ -14,7 +14,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import town.lampas.alina.content.Commission;
 import town.lampas.alina.content.GuildContent;
-import town.lampas.alina.content.Proof;
+import town.lampas.alina.guild.CommissionList;
 import town.lampas.alina.guild.CommissionView;
 import town.lampas.alina.guild.GuildModule;
 import town.lampas.alina.guild.GuildService;
@@ -29,7 +29,8 @@ import town.lampas.haruhi.dialogue.api.ProvidedChoice;
 
 /**
  * The Guild's choice providers (ALINA-PLAN §8.4). Each reads the service when it runs. Entries carry the commission's name
- * as their text, so haruhi can match a pick to the entry it was shown for. A loading record shows one disabled row.
+ * as their text, so haruhi can match a pick to the entry it was shown for. Board and status entries also carry the
+ * commission's detail, which the player sees on hover. A loading record shows one disabled row.
  */
 final class GuildProviders {
     private static final String BOARD = "alina:guild/board";
@@ -98,7 +99,7 @@ final class GuildProviders {
         for (Identifier id : ids) {
             Optional<Refusal> refusal = service.checkAccept(player, id);
             rows.add(new ProvidedChoice(nameOf(content, id), refusal.isEmpty(), refusal.map(Refusal::message),
-                    GuildActions.run(GuildActions.ACCEPT_OPERATION, id), next));
+                    GuildActions.run(GuildActions.ACCEPT_OPERATION, id), next, detailOf(content, id)));
         }
         return rows;
     }
@@ -135,7 +136,8 @@ final class GuildProviders {
         List<ProvidedChoice> rows = new ArrayList<>();
         rows.add(disabled(GuildText.statusReputation(view.get().reputation())));
         view.get().commissions().keySet().stream().sorted(BY_ID).forEach(id ->
-                rows.add(disabled(statusText(service, content, view.get().commissions().get(id)))));
+                rows.add(new ProvidedChoice(statusText(service, content, view.get().commissions().get(id)), false,
+                        Optional.empty(), DialogueAction.NONE, Optional.empty(), detailOf(content, id))));
         return rows;
     }
 
@@ -144,8 +146,8 @@ final class GuildProviders {
         Commission commission = content.commissions().get(id);
         Component name = nameOf(content, id);
         return switch (view.standing()) {
-            case ACTIVE -> countOf(commission) > 1
-                    ? GuildText.statusProgress(name, view.progress(), countOf(commission))
+            case ACTIVE -> CommissionList.countOf(commission) > 1
+                    ? GuildText.statusProgress(name, view.progress(), CommissionList.countOf(commission))
                     : GuildText.statusActive(name);
             case SETTLING -> GuildText.statusSettling(name);
             case COOLDOWN -> GuildText.statusCooldown(name,
@@ -155,11 +157,9 @@ final class GuildProviders {
         };
     }
 
-    /** The count of a criterion proof, or 1 for any other proof or a commission the content lacks. */
-    private static int countOf(Commission commission) {
-        return commission != null && commission.proof() instanceof Proof.Criterion criterion
-                ? criterion.criterion().count()
-                : 1;
+    /** The commission's detail, or empty when the active content does not have it. */
+    private static Optional<Component> detailOf(GuildContent content, Identifier id) {
+        return Optional.ofNullable(content.commissions().get(id)).map(GuildText::commissionDetail);
     }
 
     /** The commission's name, or its id when the active content does not have it. */

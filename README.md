@@ -30,6 +30,7 @@ progress counters, tiers, repeats and rewards.
 - Haruhi dialogue types: choice providers for the board, turn-ins, abandoning and a status list, conditions on
   reputation and commission standing, and actions for accept, turn-in, abandon and the `alina:manual` trigger.
 - The Notice Board block (`alina:notice_board`), which opens a board's conversation and cannot be broken in survival.
+- `/commissions` for players: their active commissions, with each hint and progress, from anywhere.
 - `/alina guild`, `/alina achievement` and `/alina settlement` commands for staff.
 - In-memory or PostgreSQL storage, with its own versioned migrations.
 - The Lampas bundle in `content/lampas.bundle.json`: the Guild Receptionist, a Daily Board and a Feats Board, 21

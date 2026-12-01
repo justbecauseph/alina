@@ -129,7 +129,7 @@ A player can accept a repeatable only from its own board's draw of the day. The 
 | `category` | required | `A`, `B`, `C`, `D`, `E` or `F`. Boards and triggers can select by it. |
 | `kind` | required | `repeatable`: taken again after its cooldown. `feat`: completed once. |
 | `name` | required | Text. Shown as the commission's choice in the board, turn-in and abandon lists. |
-| `hint` | required | Text. Shown when the proof is not met. |
+| `hint` | required | Text. Shown when the proof is not met, on hover in the board and status lists, and under the commission in `/commissions`. Write what the player must do. |
 | `proof` | required | What the player must show. See [Proofs](#proofs). |
 | `cooldown` | `settings.default_cooldown` | Repeatables only: a duration counted from the turn-in, or `"board_reset"` for the next board reset. Not allowed on a feat. |
 | `weight` | `1` | The commission's weight in the daily draw. At least 1. |
@@ -246,10 +246,10 @@ After a pick the conversation moves to `next`; without `next` it ends.
 
 | Provider | Arguments | Entries |
 |---|---|---|
-| `alina:guild/board` | `next`, `board` (both optional) | One board's draw of the day, then the feats in that board's pool the player has not completed. Grayed out, with the reason, when the player cannot accept it. Picking accepts. |
+| `alina:guild/board` | `next`, `board` (both optional) | One board's draw of the day, then the feats in that board's pool the player has not completed. Grayed out, with the reason, when the player cannot accept it. Picking accepts. Hovering an entry shows the commission's detail (below). |
 | `alina:guild/turn_in` | `next` (optional) | Each active or settling commission. Grayed out, with the hint, until its proof is met. Picking turns it in. |
 | `alina:guild/abandon` | `next` (optional) | Each active commission. Picking abandons it. |
-| `alina:guild/status` | none | Disabled rows: the player's reputation, then each commission's standing, with progress for a counted criterion and the time left on a cooldown. |
+| `alina:guild/status` | none | Disabled rows: the player's reputation, then each commission's standing, with progress for a counted criterion and the time left on a cooldown. Hovering a commission's row shows its detail. |
 
 `alina:guild/board` without `board` shows the section's only board, or, with several boards, the board whose `graph`
 is the graph the provider is in. If neither applies, the bundle fails validation. A Receptionist graph that lists
@@ -311,6 +311,14 @@ each result:
 | withdrawn by a content activation | `The Guild withdrew <name>, so it is no longer active.` |
 | at the cap | `You already hold <n> commissions, the most the Guild allows.` |
 | on cooldown | `<name> is available again in <time>.` |
+
+A commission's detail, shown on hover in the board and status lists, is its `hint`, then its kind (a feat, or a
+repeatable with its cooldown), then its reward: `a payment` for a loot table, then fixed items, reputation and
+experience. A loot table's contents are not listed.
+
+`/commissions`, which any player can run anywhere, lists the commissions they hold: how many are active out of the
+cap, then each active or settling commission with its state (progress for a counted criterion, `ready to turn in` when
+the proof is met now) and its hint, then their reputation. Hovering a commission's line shows its detail.
 
 The messages are translatable, with their English text in `assets/alina/lang/en_us.json`.
 

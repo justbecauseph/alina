@@ -28,6 +28,8 @@ import net.minecraft.advancements.triggers.CriteriaTriggers;
 import net.minecraft.advancements.triggers.CriterionTrigger;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.level.ServerPlayer;
@@ -47,8 +49,10 @@ import town.lampas.alina.content.GuildContent;
 import town.lampas.alina.criteria.AlinaTriggers;
 import town.lampas.alina.criteria.CriterionWatchers;
 import town.lampas.alina.guild.BoardView;
+import town.lampas.alina.guild.CommissionList;
 import town.lampas.alina.guild.CommissionView;
 import town.lampas.alina.guild.GuildService;
+import town.lampas.alina.guild.GuildText;
 import town.lampas.alina.guild.GuildView;
 import town.lampas.alina.guild.Refusal;
 import town.lampas.alina.guild.Standing;
@@ -1786,6 +1790,75 @@ public final class GuildGameTests {
     private static void advance(GameTestHelper helper, AtomicInteger step, int next) {
         step.set(next);
         helper.assertTrue(false, "advancing to step " + next);
+    }
+
+    @GameTest(maxTicks = 40)
+    public void aCommissionsDetailIsItsHintItsKindAndItsReward(GameTestHelper helper) {
+        GuildRig rig = GuildRig.create(helper, BUNDLE);
+        helper.succeedWhen(() -> {
+            rig.tick();
+            helper.assertValueEqual(detailOf(rig, COURIER), "Bring two paper and a stick.\n"
+                    + "Repeatable: take it again 20h after you turn it in.\nReward: a payment, 2 reputation",
+                    "a repeatable on the default cooldown, with a loot table and reputation");
+            helper.assertValueEqual(detailOf(rig, HORN), "Bring a bucket, or two glass bottles.\n"
+                    + "Repeatable: take it again after the board resets.\nReward: a payment, 1 reputation",
+                    "a repeatable until the board resets");
+            helper.assertValueEqual(detailOf(rig, FEAT_ITEMS),
+                    "Bring paper.\nFeat: you can complete it once.\nReward: 3 reputation", "a feat with reputation only");
+            helper.assertValueEqual(detailOf(rig, OFF_ROTATION),
+                    "Bring paper.\nRepeatable: take it again 20h after you turn it in.", "a commission with no reward");
+        });
+    }
+
+    @GameTest(maxTicks = 400)
+    public void theCommissionsListShowsHeldCommissionsWithTheirHintsAndProgress(GameTestHelper helper) {
+        GuildRig rig = GuildRig.create(helper, BUNDLE);
+        ServerPlayer player = rig.joined();
+        AtomicInteger step = new AtomicInteger();
+        helper.succeedWhen(() -> {
+            rig.tick();
+            helper.assertTrue(loaded(rig, player), "the record or today's board has not loaded");
+            switch (step.get()) {
+                case 0 -> {
+                    helper.assertValueEqual(listOf(rig, player), List.of("Your commissions (0 of 2 active):",
+                            "You hold no commissions. Take one at a Guild Receptionist or a Notice Board.",
+                            "Reputation: 0"), "the list before accepting");
+                    helper.assertTrue(rig.service().accept(player, COURIER).isEmpty(), "the courier was refused");
+                    helper.assertTrue(rig.service().accept(player, GREETER).isEmpty(), "the greeter was refused");
+                    advance(helper, step, 1);
+                }
+                case 1 -> {
+                    helper.assertTrue(rig.messages(player).contains("Commission accepted: Greeter"),
+                            "the acceptance is not written yet");
+                    AlinaTriggers.MANUAL.trigger(player, "met");
+                    advance(helper, step, 2);
+                }
+                case 2 -> {
+                    helper.assertValueEqual(progress(rig, player, GREETER), 1, "the first event");
+                    helper.assertValueEqual(listOf(rig, player), List.of("Your commissions (2 of 2 active):",
+                            "- Courier", "  Bring two paper and a stick.",
+                            "- Greeter (1 of 2)", "  Meet the Receptionist twice.",
+                            "Reputation: 0"), "the list with two active");
+                    Component courier = CommissionList.lines(rig.service(), player).get(1);
+                    helper.assertTrue(courier.getStyle().getHoverEvent() instanceof HoverEvent.ShowText shown
+                                    && shown.value().getString().equals(detailOf(rig, COURIER)),
+                            "the courier's line does not show its detail on hover: " + courier.getStyle());
+                    player.getInventory().setItem(0, new ItemStack(Items.PAPER, 2));
+                    player.getInventory().setItem(1, new ItemStack(Items.STICK));
+                    helper.assertValueEqual(listOf(rig, player).get(1), "- Courier (ready to turn in)",
+                            "the courier's line once its items are carried");
+                }
+                default -> throw new IllegalStateException("step " + step.get());
+            }
+        });
+    }
+
+    private static String detailOf(GuildRig rig, Identifier commission) {
+        return GuildText.commissionDetail(rig.service().content().commissions().get(commission)).getString();
+    }
+
+    private static List<String> listOf(GuildRig rig, ServerPlayer player) {
+        return CommissionList.lines(rig.service(), player).stream().map(Component::getString).toList();
     }
 
     /** True once the player's record and today's board have loaded. */

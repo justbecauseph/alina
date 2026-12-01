@@ -79,7 +79,7 @@ this build.
 | `content` | the `alina:guild`, `alina:achievements` and `alina:trade` bundle extensions: records, readers, validation, `AlinaContent` |
 | `criteria` | `CriterionWatchers`: watches one player's criterion trigger events, indexed by trigger and then player; `CriteriaModule` closes a player's watches on leave |
 | `settlement` | `SettlementService` (escrow attachment, verified player-data saves, recovery, world id, reconciliation), `SettlementModule` (the attachment, the service's lifecycle and tick), `SettlementTriggers` (the reputation and commission triggers, attached to the service's listeners by `SettlementModule`) |
-| `guild` | `GuildService` (each online character's record, the daily board, accept, abandon, turn-in, criterion and descent proof tracking), `GuildModule` (its lifecycle and events), `GuildText` (player-facing text); `guild.board` (board days and the draw), `guild.proof` (the item proof planner), `guild.dialogue` (Haruhi conditions, actions and providers), `guild.block` (the Notice Board), `guild.command` (`/alina guild`) |
+| `guild` | `GuildService` (each online character's record, the daily board, accept, abandon, turn-in, criterion and descent proof tracking), `GuildModule` (its lifecycle and events), `GuildText` (player-facing text); `guild.board` (board days and the draw), `guild.proof` (the item proof planner), `guild.dialogue` (Haruhi conditions, actions and providers), `guild.block` (the Notice Board), `guild.command` (`/alina guild` and `/commissions`) |
 | `achievement` | `AchievementService` (each online character's achievement record, counting, tiers, repeat cycles, earns), `AdvancementSync` (Alina achievements in the vanilla advancement screen), `AchievementModule` (their lifecycle and events), the `alina:achievement` condition and `/alina achievement` |
 | `trade` | `TradeService` (each online character's trade record, the shop sessions, and the sell, sell junk, buy and experience requests), `TradeModule` (its lifecycle, receivers and the tick), `TradeMessenger` and `NetworkMessenger` (the payloads), `TradeText` (player-facing text), `TradeRefusal` and `TradeOutcome` (what a request came to); `trade.pricing` (wallet, sell planner, inventory fit, experience points), `trade.network` (payloads and views), `trade.dialogue` (`alina:trade/open` and two conditions), `trade.command` (`/alina trade`), `trade.remote` (read-only Management Protocol RPCs: `alina:trade/market`, `alina:trade/summary`, `alina:trade/operations`) |
 | `mixin` | `SimpleCriterionTriggerMixin`: hands every simple criterion trigger event to the watchers, before vanilla's early return for players with no unfinished advancement on it; `PlayerStorageAccess`: the server's `playerDataStorage`, for settlement's saves; `PlayerAdvancementsMixin`: holds a join's first advancement packet for the achievement record and adds Alina's holders to every reset packet |
@@ -265,13 +265,15 @@ The Guild service (ALINA-PLAN §8) is `GuildModule.service()` on a running serve
   within the board's reach.
 - **Commands**, for gamemasters: `/alina guild board [board]`, `noticeboard <pos> [<board>|clear]`, `show <player>`, `accept|turn_in|abandon <player>
   <commission>`, `reset <player> <commission>`, `reputation <player> <value>`; `/alina settlement pending <player>` and
-  `/alina settlement reconciliation`.
+  `/alina settlement reconciliation`. For every player: `/commissions` (`CommissionList`), their own active and
+  settling commissions with hints and progress, in `GuildText`'s translatable text.
 
 ### Dialogue types
 
 Registered by `GuildDialogue`. Every type refuses unknown argument keys; a `commission` argument must name a commission
 of the bundle's `alina:guild` section, and `next` must name a node of the same graph. Provider entries show the
-commission's name only, so Haruhi can match a pick by position and text.
+commission's name only, so Haruhi can match a pick by position and text. Board and status entries carry
+`GuildText.commissionDetail` (hint, kind, reward) as Haruhi's choice `detail`, shown on hover.
 
 | Kind | Id | Arguments | Does |
 |---|---|---|---|

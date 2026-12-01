@@ -295,6 +295,9 @@ public final class GuildDialogueGameTests {
                         helper.assertValueEqual(row.text().getString(), nameOf(helper, expected.get(index)),
                                 "the entry's text is the commission's name");
                         helper.assertTrue(row.enabled(), "a feat the player can accept is shown enabled");
+                        String detail = row.detail().map(Component::getString).orElse("");
+                        helper.assertTrue(detail.contains("Feat: you can complete it once."),
+                                "the entry's detail, shown before accepting, names it a feat: " + detail);
                     }
                     pick(helper, subject.player, session, "The Lantern");
                     helper.assertTrue(viewOf(helper, subject.player).standing(LANTERN) == Standing.ACTIVE,
@@ -510,6 +513,19 @@ public final class GuildDialogueGameTests {
                     "a survival player's break progress on the Notice Board");
             helper.assertTrue(!PistonBaseBlock.isPushable(state, level, board, Direction.UP, true, Direction.DOWN),
                     "a piston can push the Notice Board");
+        });
+    }
+
+    @GameTest(maxTicks = 40)
+    public void theCommissionsCommandIsOfferedToEveryPlayer(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerPlayer player = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        helper.succeedWhen(() -> {
+            CommandNode<CommandSourceStack> commissions =
+                    server.getCommands().getDispatcher().getRoot().getChild("commissions");
+            helper.assertTrue(commissions != null, "no /commissions command is registered");
+            helper.assertTrue(commissions.canUse(player.createCommandSourceStack()),
+                    "a player without gamemaster permission cannot use /commissions");
         });
     }
 

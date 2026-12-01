@@ -1,8 +1,16 @@
 package town.lampas.alina.guild;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
+import town.lampas.alina.content.Commission;
+import town.lampas.alina.content.Cooldown;
+import town.lampas.alina.content.Reward;
 
 /**
  * The text the Guild shows players: chat messages, grayed-out reasons and status rows. Each is a translatable component
@@ -144,6 +152,86 @@ public final class GuildText {
 
     public static Component statusCompleted(Component name) {
         return text("status.completed", "%s: completed", name);
+    }
+
+    /**
+     * What a commission asks and pays, shown when the player hovers it in the Guild's lists: the hint, then its kind and
+     * when it can be taken again, then its reward, the last two in gray.
+     */
+    public static Component commissionDetail(Commission commission) {
+        MutableComponent detail = Component.empty().append(commission.hint());
+        detail.append("\n").append(kindLine(commission).copy().withStyle(ChatFormatting.GRAY));
+        Reward reward = commission.reward();
+        if (!reward.isEmpty()) {
+            detail.append("\n").append(rewardLine(reward).copy().withStyle(ChatFormatting.GRAY));
+        }
+        return detail;
+    }
+
+    private static Component kindLine(Commission commission) {
+        if (commission.kind() == Commission.Kind.FEAT) {
+            return text("detail.feat", "Feat: you can complete it once.");
+        }
+        return commission.cooldown()
+                .map(cooldown -> switch (cooldown) {
+                    case Cooldown.Fixed fixed -> text("detail.repeatable",
+                            "Repeatable: take it again %s after you turn it in.", duration(fixed.duration()));
+                    case Cooldown.UntilBoardReset reset -> text("detail.repeatable_reset",
+                            "Repeatable: take it again after the board resets.");
+                })
+                .orElseGet(() -> text("detail.repeatable_any", "Repeatable."));
+    }
+
+    /** The reward's parts in delivery order: the loot table's roll, the fixed items, then reputation and experience. */
+    private static Component rewardLine(Reward reward) {
+        List<Component> parts = new ArrayList<>();
+        if (reward.lootTable().isPresent()) {
+            parts.add(text("detail.loot", "a payment"));
+        }
+        for (ItemStack stack : reward.items()) {
+            parts.add(text("detail.item", "%s × %s", stack.getCount(), stack.getHoverName()));
+        }
+        if (reward.reputation() > 0) {
+            parts.add(text("detail.reputation", "%s reputation", reward.reputation()));
+        }
+        if (reward.experience() > 0) {
+            parts.add(text("detail.experience", "%s experience", reward.experience()));
+        }
+        MutableComponent joined = Component.empty();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) {
+                joined.append(", ");
+            }
+            joined.append(parts.get(i));
+        }
+        return text("detail.reward", "Reward: %s", joined);
+    }
+
+    /** The first line of {@code /commissions}: how many are active, out of the cap. */
+    public static Component listHeader(int active, int cap) {
+        return text("list.header", "Your commissions (%s of %s active):", active, cap);
+    }
+
+    public static Component listNone() {
+        return text("list.none", "You hold no commissions. Take one at a Guild Receptionist or a Notice Board.");
+    }
+
+    public static Component listActive(Component name) {
+        return text("list.active", "- %s", name);
+    }
+
+    /** An active counted criterion proof in {@code /commissions}: progress out of the count. */
+    public static Component listProgress(Component name, int progress, int count) {
+        return text("list.progress", "- %s (%s of %s)", name, progress, count);
+    }
+
+    /** An active commission whose proof is met now. */
+    public static Component listReady(Component name) {
+        return text("list.ready", "- %s (ready to turn in)", name);
+    }
+
+    public static Component listSettling(Component name) {
+        return text("list.settling", "- %s (being settled)", name);
     }
 
     /**

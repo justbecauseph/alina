@@ -25,7 +25,7 @@ javadoc (§7, §8.2 and so on) refer to it.
 | `criteria` | Alina's seven criterion triggers (`AlinaTriggers`), and `CriterionWatchers`, which watches one player's trigger events by trigger and player |
 | `content` | the `alina:guild`, `alina:achievements` and `alina:trade` extensions: records, readers, validation, `AlinaContent` |
 | `settlement` | `SettlementService` (escrow, verified saves, recovery, world id, reconciliation), `SettlementModule`, `SettlementTriggers` |
-| `guild` | `GuildService` (records, boards, accept, abandon, turn-in, proof tracking), `GuildModule`, `GuildText`; `guild.board` (board days and the draw), `guild.proof` (the item proof planner), `guild.dialogue` (Haruhi types), `guild.block` (the Notice Board), `guild.command` (`/alina guild`) |
+| `guild` | `GuildService` (records, boards, accept, abandon, turn-in, proof tracking), `GuildModule`, `GuildText`; `guild.board` (board days and the draw), `guild.proof` (the item proof planner), `guild.dialogue` (Haruhi types), `guild.block` (the Notice Board), `guild.command` (`/alina guild` and `/commissions`) |
 | `achievement` | `AchievementService` (records, counting, tiers, repeats, earns), `AdvancementSync` (the vanilla screen), `AchievementModule`, the `alina:achievement` condition and `/alina achievement` |
 | `mixin` | `SimpleCriterionTriggerMixin`, `PlayerStorageAccess`, `PlayerAdvancementsMixin` |
 | `client` | `AlinaClient`, an empty client entrypoint |

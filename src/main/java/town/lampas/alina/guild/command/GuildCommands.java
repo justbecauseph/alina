@@ -10,6 +10,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
@@ -30,6 +31,7 @@ import net.minecraft.server.level.ServerPlayer;
 import town.lampas.alina.content.AlinaContent;
 import town.lampas.alina.content.Board;
 import town.lampas.alina.guild.BoardView;
+import town.lampas.alina.guild.CommissionList;
 import town.lampas.alina.guild.CommissionView;
 import town.lampas.alina.guild.GuildModule;
 import town.lampas.alina.guild.GuildService;
@@ -41,6 +43,9 @@ import town.lampas.alina.guild.block.NoticeBoardBlockEntity;
 /**
  * {@code /alina guild}, for gamemasters (ALINA-PLAN §8.4). Feedback is {@link Component#literal} text. The commands that act
  * on a player answer with the service's refusal when the player's record is not loaded.
+ *
+ * <p>Also {@code /commissions}, for every player: their own commissions, through {@link CommissionList}, in the
+ * translatable {@link town.lampas.alina.guild.GuildText} text.
  */
 public final class GuildCommands {
     private static final Predicate<CommandSourceStack> GAMEMASTERS =
@@ -56,6 +61,7 @@ public final class GuildCommands {
             CommandDispatcher<CommandSourceStack> dispatcher,
             CommandBuildContext buildContext,
             Commands.CommandSelection selection) {
+        dispatcher.register(Commands.literal("commissions").executes(GuildCommands::commissions));
         // The root is gated too. Brigadier merges the alina registrations of Alina's modules into one node that keeps
         // the requirement of whichever registered first, and a player would otherwise be offered an empty /alina.
         dispatcher.register(Commands.literal("alina")
@@ -90,6 +96,17 @@ public final class GuildCommands {
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .then(Commands.argument("value", IntegerArgumentType.integer())
                                                 .executes(GuildCommands::reputation))))));
+    }
+
+    /** {@code /commissions}: the player's own active and settling commissions, with their hints. */
+    private static int commissions(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        ServerPlayer player = source.getPlayerOrException();
+        List<Component> lines = CommissionList.lines(GuildModule.service(), player);
+        for (Component line : lines) {
+            source.sendSuccess(() -> line, false);
+        }
+        return lines.size();
     }
 
     /** {@code /alina guild board}: every board of the active content, with today's draw. */
