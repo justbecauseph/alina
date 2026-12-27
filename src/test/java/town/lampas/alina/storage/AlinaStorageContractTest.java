@@ -1076,6 +1076,111 @@ abstract class AlinaStorageContractTest {
                 delta, new OperationEffect.CommissionSettled(commission, status, cooldownUntil), at);
     }
 
+    // RumourStorage contract tests (run against both InMemoryStorage and PostgresStorage)
+
+    @Test
+    void rumourInsertRotatesOldestBeyondBoardCapAndPreservesHistory() {
+        Identifier circuit = Identifier.parse("lampas:magic_carpet");
+        UUID id1 = UUID.randomUUID();
+        UUID id2 = UUID.randomUUID();
+        UUID id3 = UUID.randomUUID();
+        StoredRumour r1 = sampleRumour(id1, circuit, "", "The Magic Carpet", ALICE, "Alice", false, "First", Optional.empty(), 0, T0, T6);
+        StoredRumour r2 = sampleRumour(id2, circuit, "", "The Magic Carpet", BOB, "Bob", false, "Second", Optional.empty(), 0, T1, T6);
+        StoredRumour r3 = sampleRumour(id3, circuit, "", "The Magic Carpet", ALICE, "Alice", true, "Third", Optional.empty(), 0, T2, T6);
+
+        assertEquals(List.of(), await(storage.insertRumourAndRotate(r1, 2, T0)));
+        assertEquals(List.of(), await(storage.insertRumourAndRotate(r2, 2, T1)));
+        assertEquals(List.of(id1), await(storage.insertRumourAndRotate(r3, 2, T2)));
+
+        List<StoredRumour> active = await(storage.loadActiveRumours(T3));
+        assertEquals(List.of(id3, id2), active.stream().map(StoredRumour::id).toList());
+        assertEquals(RumourStatus.ROTATED, await(storage.loadRumour(id1)).orElseThrow().status());
+    }
+
+    @Test
+    void rumourSilenceOnlyAffectsOneBoardWhileSpreadCopiesStayActiveAndCascadeModeratesAll() {
+        Identifier carpet = Identifier.parse("lampas:magic_carpet");
+        Identifier local = Identifier.parse("lampas:overworld_local");
+        UUID rootId = UUID.randomUUID();
+        UUID hop1Id = UUID.randomUUID();
+        UUID hop2Id = UUID.randomUUID();
+        StoredRumour root = sampleRumour(rootId, carpet, "", "The Magic Carpet", ALICE, "Alice", true, "Secret", Optional.empty(), 0, T0, T6);
+        StoredRumour hop1 = sampleRumour(hop1Id, local, "npc:1", "The Magic Carpet", BOB, "Bob", false, "Secret", Optional.of(rootId), 1, T1, T6);
+        StoredRumour hop2 = sampleRumour(hop2Id, local, "npc:2", "The Magic Carpet", BOB, "Bob", false, "Secret", Optional.of(rootId), 2, T2, T6);
+
+        await(storage.insertRumourAndRotate(root, 15, T0));
+        await(storage.insertRumourAndRotate(hop1, 15, T1));
+        await(storage.insertRumourAndRotate(hop2, 15, T2));
+
+        assertTrue(await(storage.silenceRumour(rootId, BOB, T3)));
+        assertFalse(await(storage.silenceRumour(rootId, BOB, T4)));
+        assertEquals(RumourStatus.SILENCED, await(storage.loadRumour(rootId)).orElseThrow().status());
+        assertEquals(RumourStatus.ACTIVE, await(storage.loadRumour(hop1Id)).orElseThrow().status());
+        assertEquals(RumourStatus.ACTIVE, await(storage.loadRumour(hop2Id)).orElseThrow().status());
+
+        // Cascade moderation from hop1 moderates root, hop1, and hop2
+        List<UUID> moderated = await(storage.moderateRumour(hop1Id, true, "admin", Optional.of("spam"), T4));
+        assertEquals(Set.of(rootId, hop1Id, hop2Id), Set.copyOf(moderated));
+        assertEquals(RumourStatus.MODERATED, await(storage.loadRumour(rootId)).orElseThrow().status());
+        assertEquals(RumourStatus.MODERATED, await(storage.loadRumour(hop1Id)).orElseThrow().status());
+        assertEquals(RumourStatus.MODERATED, await(storage.loadRumour(hop2Id)).orElseThrow().status());
+    }
+
+    @Test
+    void rumourHeardMemoryEvictionAndPlayerSnapshotWork() {
+        Identifier circuit = Identifier.parse("lampas:magic_carpet");
+        UUID r1 = UUID.randomUUID();
+        UUID r2 = UUID.randomUUID();
+        UUID r3 = UUID.randomUUID();
+        await(storage.insertRumourAndRotate(sampleRumour(r1, circuit, "", "Carpet", ALICE, "Alice", false, "One", Optional.empty(), 0, T0, T6), 15, T0));
+        await(storage.insertRumourAndRotate(sampleRumour(r2, circuit, "", "Carpet", ALICE, "Alice", false, "Two", Optional.empty(), 0, T1, T6), 15, T1));
+        await(storage.insertRumourAndRotate(sampleRumour(r3, circuit, "", "Carpet", ALICE, "Alice", false, "Three", Optional.empty(), 0, T2, T6), 15, T2));
+
+        await(storage.markRumourHeard(BOB, r1, T1));
+        await(storage.markRumourHeard(BOB, r1, T2)); // idempotent
+        await(storage.rememberRumour(BOB, r1, T1, 2));
+        await(storage.rememberRumour(BOB, r2, T2, 2));
+        await(storage.rememberRumour(BOB, r3, T3, 2)); // evicts r1
+
+        PlayerRumourState bobState = await(storage.loadPlayerRumourState(BOB, T4));
+        assertEquals(Set.of(r1), bobState.heardRumourIds());
+        assertEquals(List.of(r3, r2), bobState.remembered().stream().map(m -> m.rumour().id()).toList());
+
+        PlayerRumourState aliceState = await(storage.loadPlayerRumourState(ALICE, T4));
+        assertEquals(T2, aliceState.lastPostByCircuit().get(circuit));
+    }
+
+    @Test
+    void rumourMuteLifecycleAndFeeOperationApply() {
+        RumourMute temp = new RumourMute(ALICE, "mod", Optional.of("flooding"), T0, Optional.of(T3));
+        RumourMute perm = new RumourMute(BOB, "admin", Optional.empty(), T0, Optional.empty());
+        await(storage.upsertMute(temp));
+        await(storage.upsertMute(perm));
+
+        assertEquals(Set.of(ALICE, BOB), await(storage.loadActiveMutes(T1)).keySet());
+        assertEquals(Set.of(BOB), await(storage.loadActiveMutes(T4)).keySet());
+        assertTrue(await(storage.deleteMute(BOB)));
+        assertFalse(await(storage.deleteMute(BOB)));
+
+        Operation fee = new Operation(OP1, ALICE, OperationKind.RUMOUR, Identifier.parse("lampas:magic_carpet"),
+                0, REVISION, WORLD, "[]", 0,
+                new OperationEffect.RumourFeeSettled(Identifier.parse("lampas:magic_carpet"), "post", 5, Optional.of(OP2)),
+                T1);
+        assertTrue(await(storage.applyOperation(fee)).fresh());
+        assertFalse(await(storage.applyOperation(fee)).fresh());
+        StoredOperation loaded = await(storage.loadOperation(OP1)).orElseThrow();
+        assertEquals(OperationKind.RUMOUR, loaded.operation().kind());
+        assertEquals(fee.effect(), loaded.operation().effect());
+    }
+
+    private static StoredRumour sampleRumour(
+            UUID id, Identifier circuit, String anchor, String originLabel, UUID author, String authorName,
+            boolean anon, String body, Optional<UUID> origin, int hop, Instant created, Instant expires) {
+        return new StoredRumour(id, circuit, anchor, originLabel, author, authorName, anon, body, origin, hop,
+                RumourStatus.ACTIVE, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), created, expires);
+    }
+
     private static Operation earned(UUID operationId, Identifier achievement, int tier, Instant availableAt, Instant at) {
         return new Operation(operationId, ALICE, OperationKind.ACHIEVEMENT_REWARD, achievement, tier, REVISION, WORLD,
                 REWARD, 0, new OperationEffect.AchievementEarned(achievement, tier, Optional.of(availableAt)), at);

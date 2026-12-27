@@ -154,6 +154,13 @@ final class EscrowJson {
                     json.addProperty("market_aur", trade.marketAur());
                 }
             }
+            case OperationEffect.RumourFeeSettled rumour -> {
+                json.addProperty("type", "rumour_fee_settled");
+                json.addProperty("circuit_id", rumour.circuitId().toString());
+                json.addProperty("action", rumour.action());
+                json.addProperty("aur_spent", rumour.aurSpent());
+                rumour.rumourId().ifPresent(id -> json.addProperty("rumour_id", id.toString()));
+            }
         }
         return json;
     }
@@ -177,6 +184,11 @@ final class EscrowJson {
                     GSON.toJson(json.get("detail")),
                     optionalLong(json, "market_points"),
                     optionalLong(json, "market_aur"));
+            case "rumour_fee_settled" -> new OperationEffect.RumourFeeSettled(
+                    Identifier.parse(text(json, "circuit_id")),
+                    text(json, "action"),
+                    json.get("aur_spent").getAsInt(),
+                    json.has("rumour_id") ? Optional.of(UUID.fromString(text(json, "rumour_id"))) : Optional.empty());
             default -> throw new IllegalStateException("unknown effect type " + type + " in the escrow");
         };
     }

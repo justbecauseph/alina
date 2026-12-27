@@ -9,6 +9,7 @@ import town.lampas.alina.content.AlinaContent;
 import town.lampas.alina.criteria.AlinaTriggers;
 import town.lampas.alina.criteria.CriteriaModule;
 import town.lampas.alina.guild.GuildModule;
+import town.lampas.alina.rumour.RumourModule;
 import town.lampas.alina.settlement.SettlementModule;
 import town.lampas.alina.storage.StorageModule;
 import town.lampas.alina.trade.TradeModule;
@@ -36,5 +37,6 @@ public final class Alina implements ModInitializer {
         GuildModule.init();
         AchievementModule.init();
         TradeModule.init();
+        RumourModule.init();
     }
 }

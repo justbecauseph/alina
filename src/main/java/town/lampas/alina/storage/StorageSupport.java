@@ -113,6 +113,49 @@ final class StorageSupport {
                         trade.purchases(), CanonicalJson.of(trade.detailJson()),
                         trade.marketPoints(), trade.marketAur());
             }
+            case OperationEffect.RumourFeeSettled rumour -> {
+                requireNoNul(rumour.action(), "action");
+                yield rumour;
+            }
         };
+    }
+
+    static StoredRumour normalised(StoredRumour rumour) {
+        requireNoNul(rumour.anchorKey(), "anchorKey");
+        requireNoNul(rumour.originLabel(), "originLabel");
+        requireNoNul(rumour.authorNameSnapshot(), "authorNameSnapshot");
+        requireNoNul(rumour.body(), "body");
+        rumour.moderatedBy().ifPresent(by -> requireNoNul(by, "moderatedBy"));
+        rumour.moderationReason().ifPresent(reason -> requireNoNul(reason, "moderationReason"));
+        return new StoredRumour(
+                rumour.id(),
+                rumour.circuitId(),
+                rumour.anchorKey(),
+                rumour.originLabel(),
+                rumour.authorUuid(),
+                rumour.authorNameSnapshot(),
+                rumour.anonymous(),
+                rumour.body(),
+                rumour.originRumourId(),
+                rumour.hopCount(),
+                rumour.status(),
+                rumour.silencedByUuid(),
+                micros(rumour.silencedAt()),
+                rumour.moderatedBy(),
+                rumour.moderationReason(),
+                micros(rumour.moderatedAt()),
+                micros(rumour.createdAt()),
+                micros(rumour.expiresAt()));
+    }
+
+    static RumourMute normalised(RumourMute mute) {
+        requireNoNul(mute.mutedBy(), "mutedBy");
+        mute.reason().ifPresent(reason -> requireNoNul(reason, "reason"));
+        return new RumourMute(
+                mute.playerUuid(),
+                mute.mutedBy(),
+                mute.reason(),
+                micros(mute.mutedAt()),
+                micros(mute.expiresAt()));
     }
 }

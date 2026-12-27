@@ -1,11 +1,14 @@
 package town.lampas.alina.storage;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -13,6 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -32,6 +36,11 @@ public final class InMemoryStorage implements AlinaStorage {
     private static final Comparator<StoredOperation> NEWEST_FIRST = Comparator
             .comparing((StoredOperation stored) -> stored.operation().createdAt()).reversed()
             .thenComparing(stored -> stored.operation().operationId().toString(), Comparator.reverseOrder());
+    private static final Comparator<StoredRumour> RUMOUR_NEWEST_FIRST = Comparator
+            .comparing(StoredRumour::createdAt).reversed()
+            .thenComparing(rumour -> rumour.id().toString(), Comparator.reverseOrder());
+    private static final Pattern UUID_PREFIX = Pattern.compile("[0-9a-f-]+");
+    private static final Duration COOLDOWN_LOOKBACK = Duration.ofHours(24);
 
     /** A board's key: one board per date and board id. */
     private record BoardKey(LocalDate date, Identifier boardId) {}
@@ -52,6 +61,10 @@ public final class InMemoryStorage implements AlinaStorage {
     /** The newest market ticks, oldest first, at most {@link StorageSupport#MARKET_TICKS_KEPT}. */
     private final List<IndexedMarketTick> marketTicks = new ArrayList<>();
     private long nextMarketTickId = 1;
+    private final Map<UUID, StoredRumour> rumours = new HashMap<>();
+    private final Map<UUID, Map<UUID, Instant>> rumoursHeard = new HashMap<>();
+    private final Map<UUID, Map<UUID, Instant>> rumoursRemembered = new HashMap<>();
+    private final Map<UUID, RumourMute> rumourMutes = new HashMap<>();
 
     @Override
     public CompletableFuture<CharacterState> loadCharacter(UUID characterId) {
@@ -211,6 +224,7 @@ public final class InMemoryStorage implements AlinaStorage {
                         });
                     };
                 }
+                case OperationEffect.RumourFeeSettled ignored -> () -> {};
             };
             operations.put(stored.operationId(),
                     new StoredOperation(stored, OperationStep.RECORDED, stored.createdAt(), Optional.empty()));
@@ -518,6 +532,254 @@ public final class InMemoryStorage implements AlinaStorage {
     private static boolean isBeforeCursor(Operation op, OperationCursor cursor) {
         int cmp = op.createdAt().compareTo(cursor.createdAt());
         return cmp < 0 || (cmp == 0 && op.operationId().toString().compareTo(cursor.operationId().toString()) < 0);
+    }
+
+    // RumourStorage
+
+    @Override
+    public CompletableFuture<List<StoredRumour>> loadActiveRumours(Instant now) {
+        Instant at = StorageSupport.micros(Objects.requireNonNull(now, "now"));
+        return locked(() -> rumours.values().stream()
+                .filter(r -> r.isActiveAt(at))
+                .sorted(RUMOUR_NEWEST_FIRST)
+                .toList());
+    }
+
+    @Override
+    public CompletableFuture<List<StoredRumour>> listRumours(
+            Optional<Identifier> circuitId, Optional<RumourStatus> status, Instant now, int limit) {
+        if (limit < 1) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be positive, was " + limit));
+        }
+        Instant at = StorageSupport.micros(Objects.requireNonNull(now, "now"));
+        return locked(() -> rumours.values().stream()
+                .filter(r -> circuitId.isEmpty() || r.circuitId().equals(circuitId.get()))
+                .map(r -> r.effectiveStatusAt(at) == r.status() ? r : r.withStatus(r.effectiveStatusAt(at)))
+                .filter(r -> status.isEmpty() || r.status() == status.get())
+                .sorted(RUMOUR_NEWEST_FIRST)
+                .limit(limit)
+                .toList());
+    }
+
+    @Override
+    public CompletableFuture<Optional<StoredRumour>> loadRumour(UUID rumourId) {
+        Objects.requireNonNull(rumourId, "rumourId");
+        return locked(() -> Optional.ofNullable(rumours.get(rumourId)));
+    }
+
+    @Override
+    public CompletableFuture<List<StoredRumour>> findRumoursByIdPrefix(String prefix, int limit) {
+        if (limit < 1) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be positive, was " + limit));
+        }
+        String lower = Objects.requireNonNull(prefix, "prefix").trim().toLowerCase(Locale.ROOT);
+        if (lower.isEmpty() || !UUID_PREFIX.matcher(lower).matches()) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        return locked(() -> rumours.values().stream()
+                .filter(r -> r.id().toString().startsWith(lower))
+                .sorted(RUMOUR_NEWEST_FIRST)
+                .limit(limit)
+                .toList());
+    }
+
+    @Override
+    public CompletableFuture<List<UUID>> insertRumourAndRotate(StoredRumour rumour, int maxActivePerBoard, Instant now) {
+        if (maxActivePerBoard < 1) {
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("maxActivePerBoard must be at least 1, was " + maxActivePerBoard));
+        }
+        Instant at = StorageSupport.micros(Objects.requireNonNull(now, "now"));
+        return locked(() -> {
+            StoredRumour stored = StorageSupport.normalised(rumour);
+            if (rumours.containsKey(stored.id())) {
+                throw new IllegalArgumentException("Rumour " + stored.id() + " already exists");
+            }
+            rumours.put(stored.id(), stored);
+            List<StoredRumour> active = rumours.values().stream()
+                    .filter(r -> r.circuitId().equals(stored.circuitId())
+                            && r.anchorKey().equals(stored.anchorKey())
+                            && r.isActiveAt(at))
+                    .sorted(RUMOUR_NEWEST_FIRST)
+                    .toList();
+            List<UUID> rotated = new ArrayList<>();
+            for (int i = maxActivePerBoard; i < active.size(); i++) {
+                StoredRumour old = active.get(i);
+                rumours.put(old.id(), old.withStatus(RumourStatus.ROTATED));
+                rotated.add(old.id());
+            }
+            return List.copyOf(rotated);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Boolean> silenceRumour(UUID rumourId, UUID silencedByUuid, Instant silencedAt) {
+        Objects.requireNonNull(rumourId, "rumourId");
+        Objects.requireNonNull(silencedByUuid, "silencedByUuid");
+        Instant at = StorageSupport.micros(Objects.requireNonNull(silencedAt, "silencedAt"));
+        return locked(() -> {
+            StoredRumour existing = rumours.get(rumourId);
+            if (existing == null || existing.status() != RumourStatus.ACTIVE) {
+                return false;
+            }
+            rumours.put(rumourId, existing.silenced(silencedByUuid, at));
+            return true;
+        });
+    }
+
+    @Override
+    public CompletableFuture<List<UUID>> moderateRumour(
+            UUID rumourId, boolean cascade, String moderatedBy, Optional<String> reason, Instant moderatedAt) {
+        Objects.requireNonNull(rumourId, "rumourId");
+        Objects.requireNonNull(moderatedBy, "moderatedBy");
+        Objects.requireNonNull(reason, "reason");
+        Instant at = StorageSupport.micros(Objects.requireNonNull(moderatedAt, "moderatedAt"));
+        return locked(() -> {
+            StorageSupport.requireNoNul(moderatedBy, "moderatedBy");
+            reason.ifPresent(text -> StorageSupport.requireNoNul(text, "reason"));
+            StoredRumour target = rumours.get(rumourId);
+            if (target == null) {
+                return List.of();
+            }
+            List<UUID> updated = new ArrayList<>();
+            if (!cascade) {
+                if (target.status() != RumourStatus.MODERATED) {
+                    rumours.put(target.id(), target.moderated(moderatedBy, reason, at));
+                    updated.add(target.id());
+                }
+            } else {
+                UUID rootId = target.rootOriginId();
+                for (StoredRumour candidate : List.copyOf(rumours.values())) {
+                    if (candidate.status() != RumourStatus.MODERATED
+                            && (candidate.id().equals(rootId) || candidate.rootOriginId().equals(rootId))) {
+                        rumours.put(candidate.id(), candidate.moderated(moderatedBy, reason, at));
+                        updated.add(candidate.id());
+                    }
+                }
+            }
+            return List.copyOf(updated);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Integer> expireRumours(Instant now) {
+        Instant at = StorageSupport.micros(Objects.requireNonNull(now, "now"));
+        return locked(() -> {
+            int count = 0;
+            for (StoredRumour candidate : List.copyOf(rumours.values())) {
+                if (candidate.status() == RumourStatus.ACTIVE && !candidate.expiresAt().isAfter(at)) {
+                    rumours.put(candidate.id(), candidate.withStatus(RumourStatus.EXPIRED));
+                    count++;
+                }
+            }
+            return count;
+        });
+    }
+
+    @Override
+    public CompletableFuture<PlayerRumourState> loadPlayerRumourState(UUID playerUuid, Instant now) {
+        Objects.requireNonNull(playerUuid, "playerUuid");
+        Instant at = StorageSupport.micros(Objects.requireNonNull(now, "now"));
+        Instant cutoff = at.minus(COOLDOWN_LOOKBACK);
+        return locked(() -> {
+            Set<UUID> heard = new HashSet<>();
+            for (UUID id : rumoursHeard.getOrDefault(playerUuid, Map.of()).keySet()) {
+                StoredRumour r = rumours.get(id);
+                if (r != null && r.expiresAt().isAfter(at)) {
+                    heard.add(id);
+                }
+            }
+            List<RememberedRumour> remembered = rumoursRemembered.getOrDefault(playerUuid, Map.of()).entrySet().stream()
+                    .map(entry -> {
+                        StoredRumour r = rumours.get(entry.getKey());
+                        return r == null ? null : new RememberedRumour(r, entry.getValue());
+                    })
+                    .filter(item -> item != null
+                            && item.rumour().expiresAt().isAfter(at)
+                            && item.rumour().status() != RumourStatus.MODERATED)
+                    .sorted(Comparator.comparing(RememberedRumour::rememberedAt).reversed()
+                            .thenComparing(item -> item.rumour().id().toString(), Comparator.reverseOrder()))
+                    .toList();
+            Map<Identifier, Instant> lastPost = new HashMap<>();
+            for (StoredRumour r : rumours.values()) {
+                if (r.authorUuid().equals(playerUuid) && r.createdAt().isAfter(cutoff)) {
+                    lastPost.merge(r.circuitId(), r.createdAt(),
+                            (a, b) -> a.isAfter(b) ? a : b);
+                }
+            }
+            return new PlayerRumourState(playerUuid, heard, remembered, lastPost);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> markRumourHeard(UUID playerUuid, UUID rumourId, Instant heardAt) {
+        Objects.requireNonNull(playerUuid, "playerUuid");
+        Objects.requireNonNull(rumourId, "rumourId");
+        Instant at = StorageSupport.micros(Objects.requireNonNull(heardAt, "heardAt"));
+        return locked(() -> {
+            if (rumours.containsKey(rumourId)) {
+                rumoursHeard.computeIfAbsent(playerUuid, id -> new HashMap<>()).putIfAbsent(rumourId, at);
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> rememberRumour(UUID playerUuid, UUID rumourId, Instant rememberedAt, int maxRemembered) {
+        if (maxRemembered < 1) {
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("maxRemembered must be at least 1, was " + maxRemembered));
+        }
+        Objects.requireNonNull(playerUuid, "playerUuid");
+        Objects.requireNonNull(rumourId, "rumourId");
+        Instant at = StorageSupport.micros(Objects.requireNonNull(rememberedAt, "rememberedAt"));
+        return locked(() -> {
+            if (!rumours.containsKey(rumourId)) {
+                return null;
+            }
+            Map<UUID, Instant> map = rumoursRemembered.computeIfAbsent(playerUuid, id -> new HashMap<>());
+            map.put(rumourId, at);
+            if (map.size() > maxRemembered) {
+                List<Map.Entry<UUID, Instant>> ordered = map.entrySet().stream()
+                        .sorted(Comparator.comparing(Map.Entry<UUID, Instant>::getValue).reversed()
+                                .thenComparing(e -> e.getKey().toString(), Comparator.reverseOrder()))
+                        .toList();
+                for (int i = maxRemembered; i < ordered.size(); i++) {
+                    map.remove(ordered.get(i).getKey());
+                }
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Map<UUID, RumourMute>> loadActiveMutes(Instant now) {
+        Instant at = StorageSupport.micros(Objects.requireNonNull(now, "now"));
+        return locked(() -> {
+            Map<UUID, RumourMute> active = new HashMap<>();
+            for (RumourMute mute : rumourMutes.values()) {
+                if (mute.isActiveAt(at)) {
+                    active.put(mute.playerUuid(), mute);
+                }
+            }
+            return Map.copyOf(active);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> upsertMute(RumourMute mute) {
+        Objects.requireNonNull(mute, "mute");
+        return locked(() -> {
+            RumourMute stored = StorageSupport.normalised(mute);
+            rumourMutes.put(stored.playerUuid(), stored);
+            return null;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Boolean> deleteMute(UUID playerUuid) {
+        Objects.requireNonNull(playerUuid, "playerUuid");
+        return locked(() -> rumourMutes.remove(playerUuid) != null);
     }
 
     @Override

@@ -133,7 +133,11 @@ class AlinaSchemaTest {
                 () -> assertEquals(sorted(TradeReader.EXPERIENCE_MARKET_KEYS), properties("experienceMarket"),
                         "experienceMarket"),
                 () -> assertEquals(sorted(TradeReader.RESERVE_KEYS), nested("experienceMarket", "reserve"), "reserve"),
-                () -> assertEquals(sorted(TradeReader.LINE_KEYS), properties("shopLines"), "shopLines"));
+                () -> assertEquals(sorted(TradeReader.LINE_KEYS), properties("shopLines"), "shopLines"),
+                () -> assertEquals(sorted(RumoursReader.RUMOURS_KEYS), properties("rumours"), "rumours"),
+                () -> assertEquals(sorted(RumoursReader.SETTINGS_KEYS), properties("rumoursSettings"),
+                        "rumoursSettings"),
+                () -> assertEquals(sorted(RumoursReader.CIRCUIT_KEYS), properties("rumourCircuit"), "rumourCircuit"));
     }
 
     /** The property names of an object nested under a definition's property. */
@@ -173,6 +177,7 @@ class AlinaSchemaTest {
         extensions.add("alina:guild", JsonParser.parseString(GuildReaderTest.EXAMPLE));
         extensions.add("alina:achievements", JsonParser.parseString(AchievementsReaderTest.EXAMPLE));
         extensions.add("alina:trade", JsonParser.parseString(TradeReaderTest.EXAMPLE));
+        extensions.add("alina:rumours", JsonParser.parseString(RumoursReaderTest.EXAMPLE));
         bundle.add("extensions", extensions);
         return bundle;
     }
@@ -359,13 +364,14 @@ class AlinaSchemaTest {
         return guild(bundle).getAsJsonObject("boards").getAsJsonObject(id);
     }
 
-    /** What the readers report for the three sections of the bundle. */
+    /** What the readers report for the four sections of the bundle. */
     private static List<String> readerProblems(JsonObject bundle) {
         JsonObject extensions = bundle.getAsJsonObject("extensions");
         return Stream.of(
                         ContentFixtures.guild(extensions.get("alina:guild").toString()).problems(),
                         ContentFixtures.achievements(extensions.get("alina:achievements").toString()).problems(),
-                        ContentFixtures.trade(extensions.get("alina:trade").toString()).problems())
+                        ContentFixtures.trade(extensions.get("alina:trade").toString()).problems(),
+                        ContentFixtures.rumours(extensions.get("alina:rumours").toString()).problems())
                 .flatMap(List::stream)
                 .toList();
     }
@@ -459,6 +465,7 @@ class AlinaSchemaTest {
         assertTrue(ContentFixtures.guild(GuildReaderTest.EXAMPLE).problems().isEmpty());
         assertTrue(ContentFixtures.achievements(AchievementsReaderTest.EXAMPLE).problems().isEmpty());
         assertTrue(ContentFixtures.trade(TradeReaderTest.EXAMPLE).problems().isEmpty());
+        assertTrue(ContentFixtures.rumours(RumoursReaderTest.EXAMPLE).problems().isEmpty());
     }
 
     /** Changes to the trade example that the format allows. The readers and the schema must both take them. */
@@ -642,6 +649,69 @@ class AlinaSchemaTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("refusedTradeShapes")
     void tradeSchemaAndReadersBothRefuse(String name, Consumer<JsonObject> change) {
+        JsonObject bundle = bundle();
+        change.accept(bundle);
+        assertAll(
+                () -> assertFalse(readerProblems(bundle).isEmpty(), "the readers accept it"),
+                () -> assertFalse(errors(bundle).isEmpty(), "the schema accepts it"));
+    }
+
+    private static JsonObject rumoursSection(JsonObject bundle) {
+        return bundle.getAsJsonObject("extensions").getAsJsonObject("alina:rumours");
+    }
+
+    private static JsonObject circuit(JsonObject bundle, String id) {
+        return rumoursSection(bundle).getAsJsonObject("circuits").getAsJsonObject(id);
+    }
+
+    static Stream<Arguments> allowedRumourShapes() {
+        return Stream.of(
+                Arguments.of("null silence_cost disables hush", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").add("silence_cost", com.google.gson.JsonNull.INSTANCE)),
+                Arguments.of("zero post_cooldown PT0S", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").addProperty("post_cooldown", "PT0S")),
+                Arguments.of("free post/spread/listen costs", (Consumer<JsonObject>) b -> {
+                    circuit(b, "lampas:magic_carpet").addProperty("post_cost", 0);
+                    circuit(b, "lampas:magic_carpet").addProperty("spread_cost", 0);
+                    circuit(b, "lampas:magic_carpet").addProperty("listen_cost", 0);
+                }),
+                Arguments.of("omitted settings object", (Consumer<JsonObject>) b ->
+                        rumoursSection(b).remove("settings")));
+    }
+
+    static Stream<Arguments> refusedRumourShapes() {
+        return Stream.of(
+                Arguments.of("unknown scope", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").addProperty("scope", "global")),
+                Arguments.of("missing label", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").remove("label")),
+                Arguments.of("silence_cost 0", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").addProperty("silence_cost", 0)),
+                Arguments.of("max_length below 40", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").addProperty("max_length", 39)),
+                Arguments.of("max_active_per_player above 5", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").addProperty("max_active_per_player", 6)),
+                Arguments.of("max_active_per_board above 50", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").addProperty("max_active_per_board", 51)),
+                Arguments.of("unknown circuit key", (Consumer<JsonObject>) b ->
+                        circuit(b, "lampas:magic_carpet").addProperty("unknown_key", true)),
+                Arguments.of("max_remembered_per_player 0", (Consumer<JsonObject>) b ->
+                        rumoursSection(b).getAsJsonObject("settings").addProperty("max_remembered_per_player", 0)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("allowedRumourShapes")
+    void rumourSchemaAndReadersBothAllow(String name, Consumer<JsonObject> change) {
+        JsonObject bundle = bundle();
+        change.accept(bundle);
+        assertAll(
+                () -> assertEquals(List.of(), readerProblems(bundle), "the readers refuse it"),
+                () -> assertEquals(List.of(), errors(bundle), "the schema refuses it"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("refusedRumourShapes")
+    void rumourSchemaAndReadersBothRefuse(String name, Consumer<JsonObject> change) {
         JsonObject bundle = bundle();
         change.accept(bundle);
         assertAll(

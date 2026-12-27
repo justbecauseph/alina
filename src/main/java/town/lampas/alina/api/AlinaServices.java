@@ -2,6 +2,7 @@ package town.lampas.alina.api;
 
 import java.util.Objects;
 import town.lampas.alina.storage.AlinaStorage;
+import town.lampas.alina.storage.RumourStorage;
 
 /**
  * The cross-module service seams. Each module sets its own service during {@code init()} and reads the others' through
@@ -14,6 +15,10 @@ public final class AlinaServices {
 
     public static AlinaStorage storage() {
         return require(storage, "storage");
+    }
+
+    public static RumourStorage rumourStorage() {
+        return storage();
     }
 
     public static void setStorage(AlinaStorage value) {

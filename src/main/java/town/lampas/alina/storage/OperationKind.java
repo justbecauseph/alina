@@ -7,5 +7,6 @@ package town.lampas.alina.storage;
 public enum OperationKind {
     TURN_IN,
     ACHIEVEMENT_REWARD,
-    TRADE
+    TRADE,
+    RUMOUR
 }

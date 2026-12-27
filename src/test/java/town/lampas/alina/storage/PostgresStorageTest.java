@@ -72,10 +72,11 @@ class PostgresStorageTest extends AlinaStorageContractTest {
         try (Connection connection = connect()) {
             assertEquals(List.of("achievement", "alina_schema_version", "board", "character_state", "commission_state",
                             "criterion_progress", "experience_market", "experience_market_tick", "operation",
+                            "rumour", "rumour_heard", "rumour_memory", "rumour_mute",
                             "trade_budget", "trade_purchase"),
                     column(connection, "SELECT table_name FROM information_schema.tables "
                             + "WHERE table_schema = ? ORDER BY table_name", schema));
-            assertEquals(List.of("1", "2", "3", "4", "5"),
+            assertEquals(List.of("1", "2", "3", "4", "5", "6"),
                     column(connection, "SELECT version FROM " + schema + ".alina_schema_version ORDER BY version"));
             assertEquals(List.of("jsonb", "jsonb"), column(connection, "SELECT data_type FROM information_schema.columns "
                     + "WHERE table_schema = ? AND table_name = 'operation' AND column_name IN ('reward', 'effect') "
@@ -101,7 +102,7 @@ class PostgresStorageTest extends AlinaStorageContractTest {
         }
 
         try (Connection connection = connect()) {
-            assertEquals(List.of("1", "2", "3", "4", "5"),
+            assertEquals(List.of("1", "2", "3", "4", "5", "6"),
                     column(connection, "SELECT version FROM " + schema + ".alina_schema_version ORDER BY version"));
         }
     }
@@ -124,7 +125,7 @@ class PostgresStorageTest extends AlinaStorageContractTest {
         }
 
         try (Connection connection = connect()) {
-            assertEquals(List.of("1", "2", "3", "4", "5"),
+            assertEquals(List.of("1", "2", "3", "4", "5", "6"),
                     column(connection, "SELECT version FROM " + schema + ".alina_schema_version ORDER BY version"));
             assertEquals(List.of("other mod"),
                     column(connection, "SELECT description FROM " + schema + ".schema_version ORDER BY version"));

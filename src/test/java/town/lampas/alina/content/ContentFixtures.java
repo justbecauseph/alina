@@ -143,6 +143,10 @@ final class ContentFixtures {
         return parse("alina:trade", json, TradeReader::read);
     }
 
+    static Parsed<RumoursContent> rumours(String json) {
+        return parse("alina:rumours", json, RumoursReader::read);
+    }
+
     static JsonObject object(String json) {
         return JsonParser.parseString(json).getAsJsonObject();
     }

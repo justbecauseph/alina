@@ -20,7 +20,7 @@ import net.minecraft.resources.Identifier;
  * <p>Two implementations ship: in-memory (tests, single-player, no database configured) and PostgreSQL. Instants are
  * stored to the microsecond. A failing call leaves the state as it was.
  */
-public interface AlinaStorage extends AutoCloseable {
+public interface AlinaStorage extends RumourStorage, AutoCloseable {
 
     /** The character's commissions, achievements, criterion counts and reputation, as one snapshot. */
     CompletableFuture<CharacterState> loadCharacter(UUID characterId);

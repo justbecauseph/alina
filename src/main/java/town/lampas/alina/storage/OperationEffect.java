@@ -8,9 +8,10 @@ import java.util.Objects;
 import java.util.Optional;
 import net.minecraft.resources.Identifier;
 
-/** What an {@link Operation} does to the character's commissions, achievements or trade budgets. Reputation is the operation's own delta. */
+/** What an {@link Operation} does to the character's commissions, achievements, trade budgets or rumour ledger. Reputation is the operation's own delta. */
 public sealed interface OperationEffect
-        permits OperationEffect.CommissionSettled, OperationEffect.AchievementEarned, OperationEffect.TradeSettled {
+        permits OperationEffect.CommissionSettled, OperationEffect.AchievementEarned, OperationEffect.TradeSettled,
+                OperationEffect.RumourFeeSettled {
 
     /**
      * A turn-in. The commission becomes {@link CommissionStatus#COOLDOWN} or {@link CommissionStatus#COMPLETED}.
@@ -117,6 +118,30 @@ public sealed interface OperationEffect
             // CanonicalJson refuses text that is not strict JSON, and returns the object's compact form.
             if (!CanonicalJson.of(text).startsWith("{")) {
                 throw new IllegalArgumentException("detailJson must be a JSON object, was " + text);
+            }
+        }
+    }
+
+    /**
+     * A physical Aur fee paid to the Tavern Rumour Mill (posting, spreading, unlocking an unheard rumour, or hushing).
+     *
+     * @param circuitId the rumour circuit id
+     * @param action one of {@code post}, {@code spread}, {@code listen}, {@code hush}
+     * @param aurSpent physical Aur deducted from the player
+     * @param rumourId the rumour id affected, if known at settlement start
+     */
+    record RumourFeeSettled(Identifier circuitId, String action, int aurSpent, Optional<java.util.UUID> rumourId)
+            implements OperationEffect {
+
+        public RumourFeeSettled {
+            Objects.requireNonNull(circuitId, "circuitId");
+            Objects.requireNonNull(action, "action");
+            Objects.requireNonNull(rumourId, "rumourId");
+            if (action.isBlank()) {
+                throw new IllegalArgumentException("action must not be blank");
+            }
+            if (aurSpent < 0) {
+                throw new IllegalArgumentException("aurSpent must not be negative, was " + aurSpent);
             }
         }
     }

@@ -19,6 +19,7 @@
             { "text": "I have a commission to turn in.", "next": "turn_in" },
             { "text": "I want to drop a commission.", "next": "abandon" },
             { "text": "What is my record?", "next": "status" },
+            { "text": "What's the word around here?", "next": "rumours" },
             { "text": "Goodbye.", "next": "bye" }
           ]
         },
@@ -55,6 +56,21 @@
           "choices": [
             { "provider": { "type": "alina:guild/status" } },
             { "text": "Back.", "next": "hello" }
+          ]
+        },
+        "rumours": {
+          "text": "Keep your voice down. What's the word?",
+          "text_provider": { "type": "alina:rumour/speak", "circuit": "lampas:overworld_local" },
+          "choices": [
+            {
+              "provider": {
+                "type": "alina:rumour/choices",
+                "circuit": "lampas:overworld_local",
+                "rumour_node": "rumours",
+                "post_then": "lampas:guild/receptionist",
+                "back_node": "hello"
+              }
+            }
           ]
         },
         "bye": { "text": "Safe travels." }
@@ -554,6 +570,45 @@
           "criteria": {
             "reputation": { "trigger": "alina:reputation_changed", "conditions": { "reputation": { "min": 10 } } }
           }
+        }
+      }
+    },
+    "alina:rumours": {
+      "settings": {
+        "max_remembered_per_player": 5
+      },
+      "circuits": {
+        "lampas:magic_carpet": {
+          "label": "The Magic Carpet",
+          "scope": "shared",
+          "post_cost": 5,
+          "spread_cost": 2,
+          "listen_cost": 1,
+          "silence_cost": 25,
+          "ttl": "PT48H",
+          "max_length": 160,
+          "post_cooldown": "PT30M",
+          "max_active_per_player": 1,
+          "max_active_per_board": 15,
+          "anonymous_label": "a hooded regular",
+          "signed_template": "Word from {speaker}: \"{text}\"",
+          "anonymous_template": "Someone whispered ({anon}): \"{text}\"",
+          "spread_template": "Word travelled from {origin} via {speaker}: \"{text}\"",
+          "empty_text": "Quiet night. Keep your coin — nobody's left a word here lately."
+        },
+        "lampas:overworld_local": {
+          "label": "Local Guild Post",
+          "scope": "local",
+          "post_cost": 5,
+          "spread_cost": 2,
+          "listen_cost": 1,
+          "silence_cost": 25,
+          "ttl": "PT48H",
+          "max_length": 160,
+          "post_cooldown": "PT30M",
+          "max_active_per_player": 1,
+          "max_active_per_board": 15,
+          "anonymous_label": "a passing traveller"
         }
       }
     }

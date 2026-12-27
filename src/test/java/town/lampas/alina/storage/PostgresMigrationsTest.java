@@ -95,7 +95,7 @@ class PostgresMigrationsTest {
             }
 
             try (Connection connection = connect()) {
-                assertEquals(List.of("1", "2", "3", "4", "5"), column(connection,
+                assertEquals(List.of("1", "2", "3", "4", "5", "6"), column(connection,
                         "SELECT version FROM " + schema + ".alina_schema_version ORDER BY version"));
                 // The primary key of board is the date and the board id, in that order.
                 assertEquals(List.of("board_date", "board_id"), column(connection,
@@ -130,11 +130,31 @@ class PostgresMigrationsTest {
             }
 
             try (Connection connection = connect()) {
-                assertEquals(List.of("1", "2", "3", "4", "5"), column(connection,
+                assertEquals(List.of("1", "2", "3", "4", "5", "6"), column(connection,
                         "SELECT version FROM " + schema + ".alina_schema_version ORDER BY version"));
                 assertEquals(List.of("experience_market", "experience_market_tick"), column(connection,
                         "SELECT table_name FROM information_schema.tables WHERE table_schema = ? "
                                 + "AND table_name LIKE 'experience_market%' ORDER BY table_name", schema));
+            }
+        }
+
+        @Test
+        void aV5SchemaGainsTheRumourTables() throws SQLException {
+            String schema = "t" + UUID.randomUUID().toString().replace("-", "");
+            seedThroughVersion(schema, 5);
+
+            try (PostgresStorage storage = new PostgresStorage(postgres.getJdbcUrl(), postgres.getUsername(),
+                    postgres.getPassword(), schema, 2)) {
+                storage.migrate();
+                assertEquals(List.of(), storage.loadActiveRumours(java.time.Instant.now()).join());
+            }
+
+            try (Connection connection = connect()) {
+                assertEquals(List.of("1", "2", "3", "4", "5", "6"), column(connection,
+                        "SELECT version FROM " + schema + ".alina_schema_version ORDER BY version"));
+                assertEquals(List.of("rumour", "rumour_heard", "rumour_memory", "rumour_mute"), column(connection,
+                        "SELECT table_name FROM information_schema.tables WHERE table_schema = ? "
+                                + "AND table_name LIKE 'rumour%' ORDER BY table_name", schema));
             }
         }
 

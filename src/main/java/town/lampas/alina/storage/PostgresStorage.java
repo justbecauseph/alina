@@ -9,6 +9,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -16,7 +17,9 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -24,6 +27,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.regex.Pattern;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -230,6 +234,88 @@ final class PostgresStorage implements AlinaStorage {
             INSERT INTO board (board_date, board_id, revision_id, seed, commission_ids) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (board_date, board_id) DO NOTHING
             """;
+
+    private static final Pattern UUID_PREFIX = Pattern.compile("[0-9a-f-]+");
+    private static final Duration COOLDOWN_LOOKBACK = Duration.ofHours(24);
+    private static final String RUMOUR_COLUMNS = "id, circuit_id, anchor_key, origin_label, author_uuid, "
+            + "author_name_snapshot, anonymous, body, origin_rumour_id, hop_count, status, silenced_by_uuid, "
+            + "silenced_at, moderated_by, moderation_reason, moderated_at, created_at, expires_at";
+    private static final String RUMOUR_COLUMNS_ALIAS_R = "r.id, r.circuit_id, r.anchor_key, r.origin_label, r.author_uuid, "
+            + "r.author_name_snapshot, r.anonymous, r.body, r.origin_rumour_id, r.hop_count, r.status, r.silenced_by_uuid, "
+            + "r.silenced_at, r.moderated_by, r.moderation_reason, r.moderated_at, r.created_at, r.expires_at";
+    private static final String SELECT_ACTIVE_RUMOURS = "SELECT " + RUMOUR_COLUMNS
+            + " FROM rumour WHERE status = 'ACTIVE' AND expires_at > ? ORDER BY created_at DESC, id DESC";
+    private static final String SELECT_RUMOUR = "SELECT " + RUMOUR_COLUMNS + " FROM rumour WHERE id = ?";
+    private static final String SELECT_RUMOURS_BY_PREFIX = "SELECT " + RUMOUR_COLUMNS
+            + " FROM rumour WHERE id::text LIKE ? ORDER BY created_at DESC, id DESC LIMIT ?";
+    private static final String INSERT_RUMOUR = """
+            INSERT INTO rumour (id, circuit_id, anchor_key, origin_label, author_uuid, author_name_snapshot,
+                anonymous, body, origin_rumour_id, hop_count, status, silenced_by_uuid, silenced_at,
+                moderated_by, moderation_reason, moderated_at, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """;
+    private static final String SELECT_EXCESS_ACTIVE_RUMOURS = """
+            SELECT id FROM rumour
+            WHERE circuit_id = ? AND anchor_key = ? AND status = 'ACTIVE' AND expires_at > ?
+            ORDER BY created_at DESC, id DESC OFFSET ?
+            """;
+    private static final String ROTATE_RUMOURS = "UPDATE rumour SET status = 'ROTATED' WHERE id = ANY(?)";
+    private static final String SILENCE_RUMOUR = """
+            UPDATE rumour SET status = 'SILENCED', silenced_by_uuid = ?, silenced_at = ?
+            WHERE id = ? AND status = 'ACTIVE'
+            """;
+    private static final String SELECT_RUMOUR_ORIGIN = "SELECT id, origin_rumour_id FROM rumour WHERE id = ?";
+    private static final String MODERATE_SINGLE_RUMOUR = """
+            UPDATE rumour SET status = 'MODERATED', moderated_by = ?, moderation_reason = ?, moderated_at = ?
+            WHERE id = ? AND status <> 'MODERATED' RETURNING id
+            """;
+    private static final String MODERATE_CASCADE_RUMOURS = """
+            UPDATE rumour SET status = 'MODERATED', moderated_by = ?, moderation_reason = ?, moderated_at = ?
+            WHERE (id = ? OR origin_rumour_id = ?) AND status <> 'MODERATED' RETURNING id
+            """;
+    private static final String EXPIRE_RUMOURS =
+            "UPDATE rumour SET status = 'EXPIRED' WHERE status = 'ACTIVE' AND expires_at <= ?";
+    private static final String SELECT_PLAYER_HEARD = """
+            SELECT h.rumour_id FROM rumour_heard h
+            JOIN rumour r ON r.id = h.rumour_id
+            WHERE h.player_uuid = ? AND r.expires_at > ?
+            """;
+    private static final String SELECT_PLAYER_REMEMBERED = "SELECT " + RUMOUR_COLUMNS_ALIAS_R + ", m.remembered_at "
+            + "FROM rumour_memory m JOIN rumour r ON r.id = m.rumour_id "
+            + "WHERE m.player_uuid = ? AND r.expires_at > ? AND r.status <> 'MODERATED' "
+            + "ORDER BY m.remembered_at DESC, m.rumour_id DESC";
+    private static final String SELECT_PLAYER_LAST_POST = """
+            SELECT circuit_id, MAX(created_at) FROM rumour
+            WHERE author_uuid = ? AND created_at > ?
+            GROUP BY circuit_id
+            """;
+    private static final String INSERT_RUMOUR_HEARD = """
+            INSERT INTO rumour_heard (player_uuid, rumour_id, heard_at) VALUES (?, ?, ?)
+            ON CONFLICT (player_uuid, rumour_id) DO NOTHING
+            """;
+    private static final String UPSERT_RUMOUR_MEMORY = """
+            INSERT INTO rumour_memory (player_uuid, rumour_id, remembered_at) VALUES (?, ?, ?)
+            ON CONFLICT (player_uuid, rumour_id) DO UPDATE SET remembered_at = EXCLUDED.remembered_at
+            """;
+    private static final String PRUNE_RUMOUR_MEMORY = """
+            DELETE FROM rumour_memory
+            WHERE player_uuid = ? AND rumour_id IN (
+                SELECT rumour_id FROM rumour_memory
+                WHERE player_uuid = ?
+                ORDER BY remembered_at DESC, rumour_id DESC OFFSET ?)
+            """;
+    private static final String SELECT_ACTIVE_MUTES = """
+            SELECT player_uuid, muted_by, reason, muted_at, expires_at
+            FROM rumour_mute WHERE expires_at IS NULL OR expires_at > ?
+            """;
+    private static final String UPSERT_MUTE = """
+            INSERT INTO rumour_mute (player_uuid, muted_by, reason, muted_at, expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (player_uuid) DO UPDATE SET
+                muted_by = EXCLUDED.muted_by, reason = EXCLUDED.reason,
+                muted_at = EXCLUDED.muted_at, expires_at = EXCLUDED.expires_at
+            """;
+    private static final String DELETE_MUTE = "DELETE FROM rumour_mute WHERE player_uuid = ?";
 
     private final String schema;
     private final HikariDataSource dataSource;
@@ -990,6 +1076,7 @@ final class PostgresStorage implements AlinaStorage {
             case OperationEffect.CommissionSettled settled -> settle(connection, operation, settled);
             case OperationEffect.AchievementEarned earned -> earn(connection, operation, earned);
             case OperationEffect.TradeSettled trade -> trade(connection, operation, trade);
+            case OperationEffect.RumourFeeSettled ignored -> {}
         }
     }
 
@@ -1205,6 +1292,404 @@ final class PostgresStorage implements AlinaStorage {
             statement.setString(index, value.get());
         } else {
             statement.setNull(index, Types.VARCHAR);
+        }
+    }
+
+    // RumourStorage
+
+    @Override
+    public CompletableFuture<List<StoredRumour>> loadActiveRumours(Instant now) {
+        OffsetDateTime at = utc(StorageSupport.micros(Objects.requireNonNull(now, "now")));
+        return query(connection -> {
+            List<StoredRumour> rows = new ArrayList<>();
+            try (PreparedStatement statement = connection.prepareStatement(SELECT_ACTIVE_RUMOURS)) {
+                statement.setObject(1, at);
+                try (ResultSet rs = statement.executeQuery()) {
+                    while (rs.next()) {
+                        rows.add(storedRumour(rs));
+                    }
+                }
+            }
+            return List.copyOf(rows);
+        });
+    }
+
+    @Override
+    public CompletableFuture<List<StoredRumour>> listRumours(
+            Optional<Identifier> circuitId, Optional<RumourStatus> status, Instant now, int limit) {
+        if (limit < 1) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be positive, was " + limit));
+        }
+        Instant atInstant = StorageSupport.micros(Objects.requireNonNull(now, "now"));
+        OffsetDateTime at = utc(atInstant);
+        return query(connection -> {
+            StringBuilder sql = new StringBuilder("SELECT ").append(RUMOUR_COLUMNS).append(" FROM rumour WHERE 1=1");
+            if (circuitId.isPresent()) {
+                sql.append(" AND circuit_id = ?");
+            }
+            if (status.isPresent()) {
+                switch (status.get()) {
+                    case ACTIVE -> sql.append(" AND status = 'ACTIVE' AND expires_at > ?");
+                    case EXPIRED -> sql.append(" AND (status = 'EXPIRED' OR (status = 'ACTIVE' AND expires_at <= ?))");
+                    case ROTATED, SILENCED, MODERATED -> sql.append(" AND status = ?");
+                }
+            }
+            sql.append(" ORDER BY created_at DESC, id DESC LIMIT ?");
+            List<StoredRumour> rows = new ArrayList<>();
+            try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
+                int idx = 1;
+                if (circuitId.isPresent()) {
+                    statement.setString(idx++, circuitId.get().toString());
+                }
+                if (status.isPresent()) {
+                    switch (status.get()) {
+                        case ACTIVE, EXPIRED -> statement.setObject(idx++, at);
+                        case ROTATED, SILENCED, MODERATED -> statement.setString(idx++, status.get().name());
+                    }
+                }
+                statement.setInt(idx, limit);
+                try (ResultSet rs = statement.executeQuery()) {
+                    while (rs.next()) {
+                        StoredRumour row = storedRumour(rs);
+                        RumourStatus eff = row.effectiveStatusAt(atInstant);
+                        rows.add(eff == row.status() ? row : row.withStatus(eff));
+                    }
+                }
+            }
+            return List.copyOf(rows);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Optional<StoredRumour>> loadRumour(UUID rumourId) {
+        Objects.requireNonNull(rumourId, "rumourId");
+        return query(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(SELECT_RUMOUR)) {
+                statement.setObject(1, rumourId);
+                try (ResultSet rs = statement.executeQuery()) {
+                    return rs.next() ? Optional.of(storedRumour(rs)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    @Override
+    public CompletableFuture<List<StoredRumour>> findRumoursByIdPrefix(String prefix, int limit) {
+        if (limit < 1) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be positive, was " + limit));
+        }
+        String lower = Objects.requireNonNull(prefix, "prefix").trim().toLowerCase(Locale.ROOT);
+        if (lower.isEmpty() || !UUID_PREFIX.matcher(lower).matches()) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        return query(connection -> {
+            List<StoredRumour> rows = new ArrayList<>();
+            try (PreparedStatement statement = connection.prepareStatement(SELECT_RUMOURS_BY_PREFIX)) {
+                statement.setString(1, lower + "%");
+                statement.setInt(2, limit);
+                try (ResultSet rs = statement.executeQuery()) {
+                    while (rs.next()) {
+                        rows.add(storedRumour(rs));
+                    }
+                }
+            }
+            return List.copyOf(rows);
+        });
+    }
+
+    @Override
+    public CompletableFuture<List<UUID>> insertRumourAndRotate(StoredRumour rumour, int maxActivePerBoard, Instant now) {
+        if (maxActivePerBoard < 1) {
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("maxActivePerBoard must be at least 1, was " + maxActivePerBoard));
+        }
+        OffsetDateTime at = utc(StorageSupport.micros(Objects.requireNonNull(now, "now")));
+        return inTransaction(connection -> {
+            StoredRumour stored = StorageSupport.normalised(rumour);
+            try (PreparedStatement insert = connection.prepareStatement(INSERT_RUMOUR)) {
+                insert.setObject(1, stored.id());
+                insert.setString(2, stored.circuitId().toString());
+                insert.setString(3, stored.anchorKey());
+                insert.setString(4, stored.originLabel());
+                insert.setObject(5, stored.authorUuid());
+                insert.setString(6, stored.authorNameSnapshot());
+                insert.setBoolean(7, stored.anonymous());
+                insert.setString(8, stored.body());
+                setOptionalUuid(insert, 9, stored.originRumourId());
+                insert.setInt(10, stored.hopCount());
+                insert.setString(11, stored.status().name());
+                setOptionalUuid(insert, 12, stored.silencedByUuid());
+                setOptionalInstant(insert, 13, stored.silencedAt());
+                setOptionalText(insert, 14, stored.moderatedBy());
+                setOptionalText(insert, 15, stored.moderationReason());
+                setOptionalInstant(insert, 16, stored.moderatedAt());
+                insert.setObject(17, utc(stored.createdAt()));
+                insert.setObject(18, utc(stored.expiresAt()));
+                insert.executeUpdate();
+            }
+            List<UUID> excess = new ArrayList<>();
+            try (PreparedStatement select = connection.prepareStatement(SELECT_EXCESS_ACTIVE_RUMOURS)) {
+                select.setString(1, stored.circuitId().toString());
+                select.setString(2, stored.anchorKey());
+                select.setObject(3, at);
+                select.setInt(4, maxActivePerBoard);
+                try (ResultSet rs = select.executeQuery()) {
+                    while (rs.next()) {
+                        excess.add(rs.getObject(1, UUID.class));
+                    }
+                }
+            }
+            if (!excess.isEmpty()) {
+                try (PreparedStatement rotate = connection.prepareStatement(ROTATE_RUMOURS)) {
+                    rotate.setArray(1, connection.createArrayOf("uuid", excess.toArray()));
+                    rotate.executeUpdate();
+                }
+            }
+            return List.copyOf(excess);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Boolean> silenceRumour(UUID rumourId, UUID silencedByUuid, Instant silencedAt) {
+        Objects.requireNonNull(rumourId, "rumourId");
+        Objects.requireNonNull(silencedByUuid, "silencedByUuid");
+        OffsetDateTime at = utc(StorageSupport.micros(Objects.requireNonNull(silencedAt, "silencedAt")));
+        return query(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(SILENCE_RUMOUR)) {
+                statement.setObject(1, silencedByUuid);
+                statement.setObject(2, at);
+                statement.setObject(3, rumourId);
+                return statement.executeUpdate() == 1;
+            }
+        });
+    }
+
+    @Override
+    public CompletableFuture<List<UUID>> moderateRumour(
+            UUID rumourId, boolean cascade, String moderatedBy, Optional<String> reason, Instant moderatedAt) {
+        Objects.requireNonNull(rumourId, "rumourId");
+        Objects.requireNonNull(moderatedBy, "moderatedBy");
+        Objects.requireNonNull(reason, "reason");
+        OffsetDateTime at = utc(StorageSupport.micros(Objects.requireNonNull(moderatedAt, "moderatedAt")));
+        return inTransaction(connection -> {
+            StorageSupport.requireNoNul(moderatedBy, "moderatedBy");
+            reason.ifPresent(text -> StorageSupport.requireNoNul(text, "reason"));
+            UUID rootId = null;
+            try (PreparedStatement select = connection.prepareStatement(SELECT_RUMOUR_ORIGIN)) {
+                select.setObject(1, rumourId);
+                try (ResultSet rs = select.executeQuery()) {
+                    if (!rs.next()) {
+                        return List.of();
+                    }
+                    UUID id = rs.getObject(1, UUID.class);
+                    UUID origin = rs.getObject(2, UUID.class);
+                    rootId = origin != null ? origin : id;
+                }
+            }
+            List<UUID> updated = new ArrayList<>();
+            if (!cascade) {
+                try (PreparedStatement update = connection.prepareStatement(MODERATE_SINGLE_RUMOUR)) {
+                    update.setString(1, moderatedBy);
+                    setOptionalText(update, 2, reason);
+                    update.setObject(3, at);
+                    update.setObject(4, rumourId);
+                    try (ResultSet rs = update.executeQuery()) {
+                        while (rs.next()) {
+                            updated.add(rs.getObject(1, UUID.class));
+                        }
+                    }
+                }
+            } else {
+                try (PreparedStatement update = connection.prepareStatement(MODERATE_CASCADE_RUMOURS)) {
+                    update.setString(1, moderatedBy);
+                    setOptionalText(update, 2, reason);
+                    update.setObject(3, at);
+                    update.setObject(4, rootId);
+                    update.setObject(5, rootId);
+                    try (ResultSet rs = update.executeQuery()) {
+                        while (rs.next()) {
+                            updated.add(rs.getObject(1, UUID.class));
+                        }
+                    }
+                }
+            }
+            return List.copyOf(updated);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Integer> expireRumours(Instant now) {
+        OffsetDateTime at = utc(StorageSupport.micros(Objects.requireNonNull(now, "now")));
+        return query(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(EXPIRE_RUMOURS)) {
+                statement.setObject(1, at);
+                return statement.executeUpdate();
+            }
+        });
+    }
+
+    @Override
+    public CompletableFuture<PlayerRumourState> loadPlayerRumourState(UUID playerUuid, Instant now) {
+        Objects.requireNonNull(playerUuid, "playerUuid");
+        Instant atInstant = StorageSupport.micros(Objects.requireNonNull(now, "now"));
+        OffsetDateTime at = utc(atInstant);
+        OffsetDateTime cutoff = utc(atInstant.minus(COOLDOWN_LOOKBACK));
+        return inSnapshot(connection -> {
+            Set<UUID> heard = new HashSet<>();
+            try (PreparedStatement statement = connection.prepareStatement(SELECT_PLAYER_HEARD)) {
+                statement.setObject(1, playerUuid);
+                statement.setObject(2, at);
+                try (ResultSet rs = statement.executeQuery()) {
+                    while (rs.next()) {
+                        heard.add(rs.getObject(1, UUID.class));
+                    }
+                }
+            }
+            List<RememberedRumour> remembered = new ArrayList<>();
+            try (PreparedStatement statement = connection.prepareStatement(SELECT_PLAYER_REMEMBERED)) {
+                statement.setObject(1, playerUuid);
+                statement.setObject(2, at);
+                try (ResultSet rs = statement.executeQuery()) {
+                    while (rs.next()) {
+                        remembered.add(new RememberedRumour(storedRumour(rs), instant(rs, 19)));
+                    }
+                }
+            }
+            Map<Identifier, Instant> lastPost = new HashMap<>();
+            try (PreparedStatement statement = connection.prepareStatement(SELECT_PLAYER_LAST_POST)) {
+                statement.setObject(1, playerUuid);
+                statement.setObject(2, cutoff);
+                try (ResultSet rs = statement.executeQuery()) {
+                    while (rs.next()) {
+                        lastPost.put(Identifier.parse(rs.getString(1)), instant(rs, 2));
+                    }
+                }
+            }
+            return new PlayerRumourState(playerUuid, heard, remembered, lastPost);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> markRumourHeard(UUID playerUuid, UUID rumourId, Instant heardAt) {
+        Objects.requireNonNull(playerUuid, "playerUuid");
+        Objects.requireNonNull(rumourId, "rumourId");
+        OffsetDateTime at = utc(StorageSupport.micros(Objects.requireNonNull(heardAt, "heardAt")));
+        return query(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(INSERT_RUMOUR_HEARD)) {
+                statement.setObject(1, playerUuid);
+                statement.setObject(2, rumourId);
+                statement.setObject(3, at);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> rememberRumour(UUID playerUuid, UUID rumourId, Instant rememberedAt, int maxRemembered) {
+        if (maxRemembered < 1) {
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("maxRemembered must be at least 1, was " + maxRemembered));
+        }
+        Objects.requireNonNull(playerUuid, "playerUuid");
+        Objects.requireNonNull(rumourId, "rumourId");
+        OffsetDateTime at = utc(StorageSupport.micros(Objects.requireNonNull(rememberedAt, "rememberedAt")));
+        return inTransaction(connection -> {
+            try (PreparedStatement upsert = connection.prepareStatement(UPSERT_RUMOUR_MEMORY)) {
+                upsert.setObject(1, playerUuid);
+                upsert.setObject(2, rumourId);
+                upsert.setObject(3, at);
+                upsert.executeUpdate();
+            }
+            try (PreparedStatement prune = connection.prepareStatement(PRUNE_RUMOUR_MEMORY)) {
+                prune.setObject(1, playerUuid);
+                prune.setObject(2, playerUuid);
+                prune.setInt(3, maxRemembered);
+                prune.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Map<UUID, RumourMute>> loadActiveMutes(Instant now) {
+        OffsetDateTime at = utc(StorageSupport.micros(Objects.requireNonNull(now, "now")));
+        return query(connection -> {
+            Map<UUID, RumourMute> mutes = new HashMap<>();
+            try (PreparedStatement statement = connection.prepareStatement(SELECT_ACTIVE_MUTES)) {
+                statement.setObject(1, at);
+                try (ResultSet rs = statement.executeQuery()) {
+                    while (rs.next()) {
+                        RumourMute mute = new RumourMute(
+                                rs.getObject(1, UUID.class),
+                                rs.getString(2),
+                                Optional.ofNullable(rs.getString(3)),
+                                instant(rs, 4),
+                                optionalInstant(rs, 5));
+                        mutes.put(mute.playerUuid(), mute);
+                    }
+                }
+            }
+            return Map.copyOf(mutes);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> upsertMute(RumourMute mute) {
+        Objects.requireNonNull(mute, "mute");
+        return query(connection -> {
+            RumourMute stored = StorageSupport.normalised(mute);
+            try (PreparedStatement statement = connection.prepareStatement(UPSERT_MUTE)) {
+                statement.setObject(1, stored.playerUuid());
+                statement.setString(2, stored.mutedBy());
+                setOptionalText(statement, 3, stored.reason());
+                statement.setObject(4, utc(stored.mutedAt()));
+                setOptionalInstant(statement, 5, stored.expiresAt());
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Boolean> deleteMute(UUID playerUuid) {
+        Objects.requireNonNull(playerUuid, "playerUuid");
+        return query(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(DELETE_MUTE)) {
+                statement.setObject(1, playerUuid);
+                return statement.executeUpdate() == 1;
+            }
+        });
+    }
+
+    private static StoredRumour storedRumour(ResultSet rs) throws SQLException {
+        return new StoredRumour(
+                rs.getObject(1, UUID.class),
+                Identifier.parse(rs.getString(2)),
+                rs.getString(3),
+                rs.getString(4),
+                rs.getObject(5, UUID.class),
+                rs.getString(6),
+                rs.getBoolean(7),
+                rs.getString(8),
+                Optional.ofNullable(rs.getObject(9, UUID.class)),
+                rs.getInt(10),
+                RumourStatus.valueOf(rs.getString(11)),
+                Optional.ofNullable(rs.getObject(12, UUID.class)),
+                optionalInstant(rs, 13),
+                Optional.ofNullable(rs.getString(14)),
+                Optional.ofNullable(rs.getString(15)),
+                optionalInstant(rs, 16),
+                instant(rs, 17),
+                instant(rs, 18));
+    }
+
+    private static void setOptionalUuid(PreparedStatement statement, int index, Optional<UUID> value)
+            throws SQLException {
+        if (value.isPresent()) {
+            statement.setObject(index, value.get());
+        } else {
+            statement.setNull(index, Types.OTHER);
         }
     }
 }

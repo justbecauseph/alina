@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import net.minecraft.resources.Identifier;
 
 /** The JSON an operation's effect is stored as in the {@code effect} column. Only storage reads it back. */
@@ -18,6 +19,7 @@ final class OperationEffectCodec {
     private static final String COMMISSION_SETTLED = "commission_settled";
     private static final String ACHIEVEMENT_EARNED = "achievement_earned";
     private static final String TRADE_SETTLED = "trade_settled";
+    private static final String RUMOUR_FEE_SETTLED = "rumour_fee_settled";
 
     private OperationEffectCodec() {}
 
@@ -58,6 +60,13 @@ final class OperationEffectCodec {
                     json.addProperty("market_aur", trade.marketAur());
                 }
             }
+            case OperationEffect.RumourFeeSettled rumour -> {
+                json.addProperty("type", RUMOUR_FEE_SETTLED);
+                json.addProperty("circuit_id", rumour.circuitId().toString());
+                json.addProperty("action", rumour.action());
+                json.addProperty("aur_spent", rumour.aurSpent());
+                rumour.rumourId().ifPresent(id -> json.addProperty("rumour_id", id.toString()));
+            }
         }
         return GSON.toJson(json);
     }
@@ -83,6 +92,12 @@ final class OperationEffectCodec {
                     CanonicalJson.of(GSON.toJson(json.get("detail"))),
                     optionalLong(json, "market_points"),
                     optionalLong(json, "market_aur"));
+            case RUMOUR_FEE_SETTLED -> new OperationEffect.RumourFeeSettled(
+                    Identifier.parse(json.get("circuit_id").getAsString()),
+                    json.get("action").getAsString(),
+                    json.get("aur_spent").getAsInt(),
+                    json.has("rumour_id") ? Optional.of(UUID.fromString(json.get("rumour_id").getAsString()))
+                            : Optional.empty());
             default -> throw new IllegalStateException("unknown operation effect type " + type);
         };
     }
