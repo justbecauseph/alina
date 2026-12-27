@@ -115,6 +115,7 @@ public final class RumourModule {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             methods = null;
             running = null;
+            RumourAuthorNames.clearServerCache();
         });
     }
 

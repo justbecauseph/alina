@@ -1130,9 +1130,10 @@ public final class RumourService {
     }
 
     private String resolvedPlayerName(ServerPlayer player) {
-        String display = player.getDisplayName() != null ? player.getDisplayName().getString() : "";
+        Component name = RumourAuthorNames.nameOf(server, player);
+        String raw = name != null ? name.getString() : "";
         String fallback = player.getGameProfile().name();
-        return RumourSanitizer.sanitizeAuthorName(display, fallback);
+        return RumourSanitizer.sanitizeAuthorName(raw, fallback);
     }
 
     private List<StoredRumour> activeOnBoard(Identifier circuitId, String anchorKey, Instant now) {
