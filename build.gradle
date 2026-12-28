@@ -132,3 +132,19 @@ java {
 	sourceCompatibility = JavaVersion.VERSION_25
 	targetCompatibility = JavaVersion.VERSION_25
 }
+
+jar {
+	def archiveName = project.base.archivesName.get()
+	inputs.property 'archivesName', archiveName
+	from('LICENSE') {
+		rename('LICENSE', "LICENSE_${archiveName}")
+	}
+}
+
+tasks.named('sourcesJar') {
+	def archiveName = project.base.archivesName.get()
+	inputs.property 'archivesName', archiveName
+	from('LICENSE') {
+		rename('LICENSE', "LICENSE_${archiveName}")
+	}
+}

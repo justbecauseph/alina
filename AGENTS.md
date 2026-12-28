@@ -3,7 +3,7 @@
 Alina is a Fabric 26.2 mod on [Haruhi](https://github.com/justbecauseph/haruhi) that runs the Maraha Guild (daily
 commission board, active cap, cooldowns, proofs, crash-safe turn-ins, rewards and reputation) and a configurable
 achievement system shown in the vanilla advancement screen. Mod id `alina`, package `town.lampas.alina`, licence
-MPL-2.0.
+Apache 2.0-NC (`LicenseRef-Apache-2.0-NC`).
 
 The design is [ALINA-PLAN](https://github.com/justbecauseph/lampas-two-kb/blob/main/docs/plan/ALINA-PLAN.md) in the
 Lampas knowledgebase; the decisions behind it are in its 5 Nov 2026 decision record. Section numbers below (§6.1 and

@@ -10,7 +10,7 @@
   "contact": {
     "sources": "https://github.com/justbecauseph/alina"
   },
-  "license": "MPL-2.0",
+  "license": "LicenseRef-Apache-2.0-NC",
   "environment": "*",
   "entrypoints": {
     "main": [
